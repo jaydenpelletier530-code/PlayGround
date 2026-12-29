@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>MineWorld</title>
+  <style>
+    :root { --ui: rgba(16,18,24,.86); }
+    * { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#87aeca; font-family:Arial,sans-serif; }
+    canvas { display:block; width:100%; height:100%; image-rendering:auto; }
+    #crosshair { position:absolute; left:50%; top:50%; width:18px; height:18px; transform:translate(-50%,-50%); pointer-events:none; }
+    #crosshair:before,#crosshair:after { content:""; position:absolute; background:rgba(255,255,255,.9); box-shadow:0 0 2px #000; }
+    #crosshair:before { left:8px; top:2px; width:2px; height:14px; } #crosshair:after { left:2px; top:8px; width:14px; height:2px; }
+    #hud { position:absolute; inset:0; pointer-events:none; color:white; text-shadow:2px 2px 0 #202020; }
+    #top { position:absolute; left:18px; top:14px; display:flex; align-items:center; gap:10px; }
+    #logo { font-size:20px; font-weight:900; letter-spacing:-1px; background:linear-gradient(#fff 48%,#b6d56b 49%); -webkit-background-clip:text; color:transparent; filter:drop-shadow(2px 2px 0 #252525); }
+    #stats { font-size:12px; color:#e8e8e8; }
+    #hotbar { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); display:flex; gap:3px; pointer-events:auto; }
+    .slot { width:54px; height:54px; border:3px solid #777; background:rgba(34,34,34,.78); box-shadow:inset 0 0 0 2px #181818; position:relative; }
+    .slot.selected { border-color:white; transform:translateY(-3px); }
+    .slot i { position:absolute; left:50%; top:47%; transform:translate(-50%,-50%); width:32px; height:32px; display:block; box-shadow:inset -5px -5px rgba(0,0,0,.16), inset 4px 4px rgba(255,255,255,.12); }
+    .slot b { position:absolute; right:3px; bottom:1px; font-size:12px; }
+    #start { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:linear-gradient(rgba(40,60,80,.2),rgba(10,20,30,.45)); pointer-events:auto; }
+    #card { width:min(520px,calc(100% - 40px)); text-align:center; background:rgba(20,24,31,.94); border:3px solid #6b6f78; box-shadow:0 12px 40px rgba(0,0,0,.45); padding:28px 24px 22px; text-shadow:none; }
+    #card h1 { margin:0 0 8px; font-size:44px; color:#ececec; letter-spacing:-3px; }
+    #card p { color:#bdc5cf; margin:8px 0 18px; }
+    #play { border:0; border-bottom:5px solid #3a6b20; background:#70b646; color:white; font-weight:900; font-size:20px; padding:12px 38px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+    #play:active { transform:translateY(3px); border-bottom-width:2px; }
+    #help { position:absolute; right:16px; bottom:18px; text-align:right; font-size:12px; color:#f2f2f2; }
+    #health { position:absolute; left:18px; bottom:18px; }
+    .heart { color:#d94a4a; font-size:23px; margin-right:-2px; text-shadow:1px 2px #421313; }
+    #mobile { display:none; position:absolute; inset:0; pointer-events:none; }
+    #stick { position:absolute; left:24px; bottom:92px; width:110px; height:110px; border-radius:50%; background:rgba(20,20,20,.28); border:2px solid rgba(255,255,255,.35); pointer-events:auto; }
+    #knob { position:absolute; width:48px; height:48px; left:31px; top:31px; border-radius:50%; background:rgba(255,255,255,.5); }
+    #actions { position:absolute; right:22px; bottom:92px; display:flex; gap:12px; pointer-events:auto; }
+    .action { width:58px; height:58px; border:2px solid rgba(255,255,255,.55); border-radius:50%; background:rgba(20,20,20,.38); color:white; font-size:22px; text-shadow:1px 1px #222; }
+    @media(max-width:800px),(pointer:coarse) { #mobile { display:block; } #help { display:none; } #hotbar { bottom:8px; } .slot { width:44px; height:44px; } .slot i { width:26px;height:26px;} #health { bottom:65px; } }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div id="top"><div id="logo">MINEWORLD</div><div id="stats">XYZ 0 0 0</div></div>
+    <div id="crosshair"></div>
+    <div id="health">❤️❤️❤️❤️❤️❤️❤️❤️❤️❤️</div>
+    <div id="hotbar"></div>
+    <div id="help">ZQSD / Flèches · avancer<br>ESPACE · sauter · Souris · regarder<br>Clic gauche · casser · Clic droit · placer</div>
+  </div>
+  <div id="start"><div id="card"><h1>MINEWORLD</h1><p>Explore, construis et survis dans un monde cubique.</p><button id="play">JOUER</button></div></div>
+  <div id="mobile"><div id="stick"><div id="knob"></div></div><div id="actions"><button class="action" id="jump">↑</button><button class="action" id="mine">⛏</button></div></div>
+<script>
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+let W,H,mouse={x:0,y:0},pitch=0,yaw=Math.PI*.3,started=false,keys={},selected=1;
+const types=[{name:'Herbe',color:'#68a83e',top:'#82b84d',side:'#765232'},{name:'Terre',color:'#765232',top:'#765232',side:'#765232'},{name:'Pierre',color:'#85878a',top:'#85878a',side:'#85878a'},{name:'Bois',color:'#9a6738',top:'#c39a5d',side:'#9a6738'},{name:'Feuille',color:'#458f3c',top:'#56a94a',side:'#458f3c'},{name:'Sable',color:'#d9ca8c',top:'#e4d69a',side:'#d9ca8c'}];
+const blocks=new Map(), size=18, R=10;
+function key(x,y,z){return x+','+y+','+z} function noise(x,z){return Math.sin(x*.31)*1.2+Math.sin(z*.27)*1.1+Math.sin((x+z)*.15)*.8}
+function ground(x,z){return Math.floor(noise(x,z)+0.9)}
+function ensureWorld(){
+  let px=Math.floor(player.x),pz=Math.floor(player.z); blocks.clear();
+  for(let x=px-R;x<=px+R;x++)for(let z=pz-R;z<=pz+R;z++){
+    let h=ground(x,z); if(h<0)h=0;
+    for(let y=-1;y<=h;y++){let t=y===h?(x*7+z*3)%11===0?5:1:y<h-2?3:2;blocks.set(key(x,y,z),t)}
+  }
+  for(let i=-2;i<3;i+=2)for(let j=-2;j<3;j+=2){let x=px+i,z=pz+j,h=ground(x,z);if(Math.abs(i)+Math.abs(j)>2)continue;for(let y=h+1;y<=h+3;y++)blocks.set(key(x,y,z),5);blocks.set(key(x,h+1,z),4);blocks.set(key(x,h+2,z),4)}
+}
+const player={x:0,y:3,z:0,vy:0,onGround:false};
+function resize(){W=canvas.width=innerWidth*devicePixelRatio;H=canvas.height=innerHeight*devicePixelRatio;canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'} addEventListener('resize',resize);resize();ensureWorld();
+function project(x,y,z){let dx=x-player.x,dy=y-player.y,dz=z-player.z;let cy=Math.cos(yaw),sy=Math.sin(yaw),px=dx*cy-dz*sy,pz=dx*sy+dz*cy;let cp=Math.cos(pitch),sp=Math.sin(pitch),a=pz*cp-dy*sp,b=pz*sp+dy*cp;let f=Math.min(W,H)*.9;if(pz<-1)return null;let s=f/(b+.001);return {x:W/2+px*s,y:H/2-a*s,d:b,s:s}}
+function visible(x,y,z){return !blocks.has(key(x,y+1,z))||!blocks.has(key(x,y-1,z))||!blocks.has(key(x+1,y,z))||!blocks.has(key(x-1,y,z))||!blocks.has(key(x,y,z+1))||!blocks.has(key(x,y,z-1))}
+function poly(points,fill,stroke){ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke()}}
+function drawBlock(x,y,z,t){let c=types[t]||types[0], hs=.5;let top=[project(x-hs,y+hs,z-hs),project(x+hs,y+hs,z-hs),project(x+hs,y+hs,z+hs),project(x-hs,y+hs,z+hs)].filter(Boolean);let front=[project(x-hs,y-hs,z+hs),project(x+hs,y-hs,z+hs),project(x+hs,y+hs,z+hs),project(x-hs,y+hs,z+hs)].filter(Boolean);let right=[project(x+hs,y-hs,z-hs),project(x+hs,y-hs,z+hs),project(x+hs,y+hs,z+hs),project(x+hs,y+hs,z-hs)].filter(Boolean);if(top.length===4)poly(top,c.top,'rgba(0,0,0,.12)');if(front.length===4)poly(front,c.color,'rgba(0,0,0,.18)');if(right.length===4)poly(right,c.side,'rgba(0,0,0,.22)')}
+function drawSky(){let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#76a9d4');g.addColorStop(.55,'#b7d6e8');g.addColorStop(1,'#a4bda1');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();ctx.arc(W*.78,H*.15,28*devicePixelRatio,0,Math.PI*2);ctx.fill();}
+function collect(){let px=Math.floor(player.x),pz=Math.floor(player.z),list=[];for(let x=px-R;x<=px+R;x++)for(let z=pz-R;z<=pz+R;z++)for(let y=-1;y<=ground(x,z)+4;y++){let t=blocks.get(key(x,y,z));if(t&&visible(x,y,z))list.push({x,y,z,t,d:(x-player.x)**2+(z-player.z)**2+(y-player.y)**2})}return list.sort((a,b)=>b.d-a.d)}
+function render(){drawSky();let list=collect();for(const b of list)drawBlock(b.x,b.y,b.z,b.t);requestAnimationFrame(render)}render();
+function solid(x,y,z){let bx=Math.round(x),by=Math.floor(y),bz=Math.round(z);return blocks.has(key(bx,by,bz))||blocks.has(key(bx,by-1,bz))}
+function update(){if(!started)return;let fw=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),sw=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);let sp=.075,cy=Math.cos(yaw),sy=Math.sin(yaw),dx=(fw*sy+sw*cy)*sp,dz=(fw*cy-sw*sy)*sp;if(!solid(player.x+dx,player.y,player.z))player.x+=dx;if(!solid(player.x,player.y,player.z+dz))player.z+=dz;player.vy-=.008;player.y+=player.vy;if(player.y<=ground(Math.floor(player.x),Math.floor(player.z))+2){player.y=ground(Math.floor(player.x),Math.floor(player.z))+2;player.vy=0;player.onGround=true}else player.onGround=false;ensureWorld();document.querySelector('#stats').textContent=`XYZ ${player.x.toFixed(1)} ${player.y.toFixed(1)} ${player.z.toFixed(1)}`;requestAnimationFrame(update)}
+function jump(){if(player.onGround){player.vy=.16}}
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')jump();if(e.code.startsWith('Digit'))select(+e.code.slice(-1)-1)});addEventListener('keyup',e=>keys[e.code]=false);
+canvas.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){yaw+=e.movementX*.0025;pitch-=e.movementY*.0025;pitch=Math.max(-1.25,Math.min(1.25,pitch))}});
+canvas.addEventListener('mousedown',e=>{if(!started)return;if(document.pointerLockElement!==canvas){canvas.requestPointerLock();return}ray(e.button===0,e.button===2)});
+function ray(remove,place){let origin={x:player.x,y:player.y,z:player.z},dir={x:-Math.sin(yaw)*Math.cos(pitch),y:Math.sin(pitch),z:-Math.cos(yaw)*Math.cos(pitch)};let px=Math.floor(origin.x),py=Math.floor(origin.y),pz=Math.floor(origin.z);for(let d=0;d<6;d+=.08){let x=Math.floor(origin.x+dir.x*d),y=Math.floor(origin.y+dir.y*d),z=Math.floor(origin.z+dir.z*d);if(blocks.has(key(x,y,z))){if(remove)blocks.delete(key(x,y,z));else if(place)blocks.set(key(x-Math.sign(dir.x)||x,y-Math.sign(dir.y)||y,z-Math.sign(dir.z)||z),selected);break}}}
+document.getElementById('play').onclick=()=>{started=true;document.getElementById('start').style.display='none';canvas.requestPointerLock?.();update()};
+function select(i){selected=Math.max(0,Math.min(types.length-1,i));document.querySelectorAll('.slot').forEach((s,n)=>s.classList.toggle('selected',n===selected))}
+const hot=document.getElementById('hotbar');types.forEach((t,i)=>{let s=document.createElement('div');s.className='slot'+(i===selected?' selected':'');s.innerHTML=`<i style="background:${t.color}"></i><b>${i+1}</b>`;s.onclick=()=>select(i);hot.appendChild(s)});
+addEventListener('wheel',e=>select(selected+(e.deltaY>0?1:-1))); 
+// Touch controls
+let stick=false;const stickEl=document.getElementById('stick'),knob=document.getElementById('knob');function stickMove(e){let r=stickEl.getBoundingRect?.();}stickEl.addEventListener('pointerdown',e=>{stick=true;stickEl.setPointerCapture(e.pointerId)});stickEl.addEventListener('pointermove',e=>{if(!stick)return;let r=stickEl.getBoundingRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,l=Math.hypot(dx,dy),m=Math.min(38,l||1),x=dx/l*m,y=dy/l*m;knob.style.transform=`translate(${x}px,${y}px)`;keys.KeyW=y<-8;keys.KeyS=y>8;keys.KeyA=x<-8;keys.KeyD=x>8});stickEl.addEventListener('pointerup',()=>{stick=false;knob.style.transform='';keys.KeyW=keys.KeyS=keys.KeyA=keys.KeyD=false});document.getElementById('jump').onclick=jump;document.getElementById('mine').onclick=()=>ray(true,false);
+</script>
+</body>
+</html>
