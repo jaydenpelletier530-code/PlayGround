@@ -44,7 +44,14 @@ const goal=new THREE.Mesh(new THREE.RingGeometry(3,4,32),new THREE.MeshBasicMate
 // Controls
 let yaw=0,pitch=-.05,keys={},moveX=0,moveY=0,started=false,wanted=0,cash=1000;
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE')shoot();if(e.code==='KeyF')toggleCar()});addEventListener('keyup',e=>keys[e.code]=false);addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.002;pitch-=e.movementY*.0015;pitch=Math.max(-.6,Math.min(.55,pitch))}});renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});
-el('#play').onclick=()=>{el('#start').style.display='none';started=true;renderer.domElement.requestPointerLock()};
+const playButton=el('#play');
+function startGame(){
+  el('#start').style.display='none';
+  started=true;
+  try{renderer.domElement.requestPointerLock?.()}catch(e){}
+}
+playButton.addEventListener('click',startGame);
+playButton.addEventListener('touchend',(e)=>{e.preventDefault();startGame()}, {passive:false});
 function shoot(){wanted=Math.min(5,wanted+1);updateHUD();for(let i=npcs.length-1;i>=0;i--)if(npcs[i].position.distanceTo(occupied?occupied.position:player.position)<12){scene.remove(npcs[i]);npcs.splice(i,1);cash+=50;updateHUD()}}
 function updateHUD(){el('#cash').textContent='$ '+String(cash).padStart(8,'0');el('#wanted').innerHTML=[1,2,3,4,5].map(i=>`<i class="${i<=wanted?'on':''}">★</i>`).join('')}
 function toggleCar(){if(occupied){occupied=null;player.visible=true;return}for(const c of cars)if(c.position.distanceTo(player.position)<7){occupied=c;player.visible=false;return}}
