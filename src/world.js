@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   makePaverTexture, makeAsphaltTexture, makeConcreteTexture, makeStoneTexture, makeGrassTexture,
   makeFacadeTexture, makeRoofMaterialColor, makeSignTexture, makeTransparentTextTexture,
@@ -21,6 +22,7 @@ export const WORLD = {
 };
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -63,8 +65,9 @@ function makeRibbonGeometry(samples, offset, width, yOff, tileLength = width) {
     const v = s.dist / tileLength;
     uv.push(0, v, 1, v);
     if (i < samples.length - 1) {
+      // Wind triangles so the ribbon surface faces up (counter-clockwise from above).
       const a = i * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -344,24 +347,97 @@ export function createWorld(scene, renderer) {
   const bDeck = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, 0, 11.5, 0.012, 11.5), bAsphaltMat);
   bDeck.receiveShadow = true;
   bridgeGroup.add(bDeck);
-  const bBottom = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, 0, 15.8, -0.55, 6), stoneDarkMat);
+  const bBottomMat = new THREE.MeshStandardMaterial({ color: 0x5d5449, roughness: 0.95, side: THREE.DoubleSide });
+  const bBottom = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, 0, 15.6, -0.55, 6), bBottomMat);
   bBottom.receiveShadow = true;
   bridgeGroup.add(bBottom);
+
+  // Steel edge girders carried under the deck edges
+  {
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkSteelMat, (bridgeSamples.length - 1) * 2);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    let n = 0;
+    for (let i = 0; i < bridgeSamples.length - 1; i++) {
+      const a = bridgeSamples[i], b = bridgeSamples[i + 1];
+      dir.set(b.x - a.x, b.y - a.y, b.z - a.z);
+      const len = dir.length() + 0.06;
+      dir.normalize();
+      q.setFromUnitVectors(Z_AXIS, dir);
+      for (const side of [-1, 1]) {
+        p.set((a.x + b.x) / 2 + a.rx * side * 5.94, (a.y + b.y) / 2 - 0.46, (a.z + b.z) / 2 + a.rz * side * 5.94);
+        sc.set(0.44, 0.98, len);
+        m.compose(p, q, sc);
+        inst.setMatrixAt(n++, m);
+      }
+    }
+    inst.castShadow = true;
+    bridgeGroup.add(inst);
+  }
+
   for (const side of [-1, 1]) {
+    // raised concrete sidewalk + stone curb
     const walk = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 6.72, 2.05, 0.13, 2.05), concreteSideMat);
     walk.receiveShadow = true;
     bridgeGroup.add(walk);
+    const curb = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 5.74, 0.24, 0.15, 2), stonePlainMat);
+    curb.receiveShadow = true;
+    bridgeGroup.add(curb);
+    // stone fascia
     const fascia = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 7.72, 0.3, 0.35, 2), stonePlainMat);
     bridgeGroup.add(fascia);
-    const edge = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 5.15, 0.1, 0.034, 2), whiteLineMat);
+    // solid white edge line
+    const edge = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 5.04, 0.11, 0.036, 2), whiteLineMat);
     bridgeGroup.add(edge);
-    const center = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 0.17, 0.11, 0.034, 2), yellowLineMat);
+    // double yellow centre line
+    const center = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 0.19, 0.1, 0.036, 2), yellowLineMat);
     bridgeGroup.add(center);
+  }
+
+  // dashed lane dividers (two lanes in each direction)
+  {
+    const dashes = [];
+    for (let i = 5; i < bridgeSamples.length - 6; i += 4) dashes.push(i);
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.022, 2.35), whiteLineMat, dashes.length * 2);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+    const dir = new THREE.Vector3();
+    let n = 0;
+    for (const i of dashes) {
+      const a = bridgeSamples[i], b = bridgeSamples[i + 1];
+      dir.set(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+      q.setFromUnitVectors(Z_AXIS, dir);
+      for (const side of [-1, 1]) {
+        p.set(a.x + a.rx * side * 2.72, a.y + 0.04, a.z + a.rz * side * 2.72);
+        m.compose(p, q, sc);
+        inst.setMatrixAt(n++, m);
+      }
+    }
+    bridgeGroup.add(inst);
+  }
+
+  // expansion joints across the deck
+  {
+    const joints = [];
+    for (let i = 14; i < bridgeSamples.length - 10; i += 18) joints.push(i);
+    const jointMat = new THREE.MeshStandardMaterial({ color: 0x2b2a28, roughness: 0.9 });
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(10.9, 0.016, 0.17), jointMat, joints.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+    let n = 0;
+    for (const i of joints) {
+      const s = bridgeSamples[i];
+      q.setFromAxisAngle(Y_AXIS, Math.atan2(s.tx, s.tz));
+      p.set(s.x, s.y + 0.032, s.z);
+      m.compose(p, q, sc);
+      inst.setMatrixAt(n++, m);
+    }
+    bridgeGroup.add(inst);
   }
 
   // bridge stone towers
   const TOWER_BASE = -1.5;
   const TOWER_TOP_WORLD = 57.2;
+  const beaconMat = new THREE.MeshStandardMaterial({ color: 0xff3a24, emissive: 0xff2a12, emissiveIntensity: 2.2, roughness: 0.4 });
+  animated.push((dt, time) => { beaconMat.emissiveIntensity = 1.2 + 2.2 * (0.5 + 0.5 * Math.sin(time * 2.4)); });
   function makeTower(u) {
     const s = bridgeAt(u);
     const g = new THREE.Group();
@@ -393,6 +469,30 @@ export function createWorld(scene, renderer) {
       b1.position.set(sx * 8.9, 26, 0); b1.castShadow = true; g.add(b1);
       const b2 = new THREE.Mesh(new THREE.BoxGeometry(2.7, 8, 6.8), mat);
       b2.position.set(sx * 9.0, 4, 0); b2.castShadow = true; g.add(b2);
+      // sloped step-backs on the buttress faces
+      for (const sy of [18, 34, 46]) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.55, 6.25), stonePlainMat);
+        step.position.set(sx * 8.92, sy, 0); step.castShadow = true; g.add(step);
+      }
+    }
+    // vertical pilasters on the main faces
+    for (const sz of [-1, 1]) {
+      for (const sx of [-1, 1]) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.95, 46, 0.42), mat);
+        pil.position.set(sx * 8.08, 25, sz * 2.42); pil.castShadow = true; g.add(pil);
+        const pilCap = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.42, 0.6), stonePlainMat);
+        pilCap.position.set(sx * 8.08, 48.3, sz * 2.46); g.add(pilCap);
+      }
+    }
+    // horizontal string courses above the arches
+    for (const by of [40.6, 47.6, 51.2]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(18.15, 0.5, 5.55), stonePlainMat);
+      band.position.set(0, by, 0); band.castShadow = true; g.add(band);
+    }
+    // dark keystones crowning the two arch openings
+    for (const cx of [-4.05, 4.05]) {
+      const key = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.25, 5.0), stonePlainMat);
+      key.position.set(cx, 36.6, 0); g.add(key);
     }
     const cornice = new THREE.Mesh(new THREE.BoxGeometry(16.6, 1.8, 5.9), stonePlainMat);
     cornice.position.set(0, 59.3, 0); cornice.castShadow = true; g.add(cornice);
@@ -403,6 +503,9 @@ export function createWorld(scene, renderer) {
       pin.position.set(sx * 7.2, 60.8, sz * 2.05); g.add(pin);
       const tip = new THREE.Mesh(new THREE.ConeGeometry(1.05, 2.4, 4), stonePlainMat);
       tip.position.set(sx * 7.2, 63.6, sz * 2.05); tip.rotation.y = Math.PI / 4; g.add(tip);
+      // red aviation beacon on every pinnacle
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), beaconMat);
+      beacon.position.set(sx * 7.2, 65.25, sz * 2.05); g.add(beacon);
     }
     bridgeGroup.add(g);
   }
@@ -508,10 +611,154 @@ export function createWorld(scene, renderer) {
   // bridge anchorages
   for (const u of [0.035, 0.965]) {
     const b = bridgeAt(u);
-    const anch = new THREE.Mesh(new THREE.BoxGeometry(18.5, 5.2, 10), stoneMat);
-    anch.position.set(b.x, b.y - 2.3, b.z);
-    anch.rotation.y = Math.atan2(b.tx, b.tz);
-    bridgeGroup.add(anch);
+    // Abutment blocks flank the approach beyond the sidewalks so they never cross the roadway.
+    for (const side of [-1, 1]) {
+      const anch = new THREE.Mesh(new THREE.BoxGeometry(7.6, 6.4, 10), stoneMat);
+      anch.position.set(b.x + b.rx * side * 13.2, b.y - 3.0, b.z + b.rz * side * 13.2);
+      anch.rotation.y = Math.atan2(b.tx, b.tz);
+      anch.castShadow = true; anch.receiveShadow = true;
+      bridgeGroup.add(anch);
+    }
+    // low parapet walls flanking the approach, behind the sidewalks
+    for (const side of [-1, 1]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.05, 9.2), stoneMat);
+      wall.position.set(b.x + b.rx * side * 8.7, b.y + 1.0, b.z + b.rz * side * 8.7);
+      wall.rotation.y = Math.atan2(b.tx, b.tz);
+      wall.castShadow = true; wall.receiveShadow = true;
+      bridgeGroup.add(wall);
+      const wallCap = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 9.4), stonePlainMat);
+      wallCap.position.set(b.x + b.rx * side * 8.7, b.y + 1.58, b.z + b.rz * side * 8.7);
+      wallCap.rotation.y = Math.atan2(b.tx, b.tz);
+      bridgeGroup.add(wallCap);
+    }
+  }
+
+  // railing plinth strip under the balustrade posts
+  for (const side of [-1, 1]) {
+    const plinth = new THREE.Mesh(makeRibbonGeometry(bridgeSamples, side * 7.58, 0.46, 0.26, 2), stonePlainMat);
+    plinth.receiveShadow = true;
+    bridgeGroup.add(plinth);
+  }
+
+  // stone gateway piers with warm lanterns at the city entrance
+  const bridgeLampMat = new THREE.MeshStandardMaterial({ color: 0xffe6b8, emissive: 0xffc477, emissiveIntensity: 2.8, roughness: 0.4 });
+  {
+    const b = bridgeAt(0.052);
+    for (const side of [-1, 1]) {
+      const g = new THREE.Group();
+      g.position.set(b.x + b.rx * side * 9.2, 0, b.z + b.rz * side * 9.2);
+      g.rotation.y = Math.atan2(b.tx, b.tz);
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.8, 6.4, 2.8), stoneMat);
+      shaft.position.y = 1.2; shaft.castShadow = true; shaft.receiveShadow = true; g.add(shaft);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.6, 3.3), stonePlainMat);
+      plinth.position.y = 2.0; g.add(plinth);
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.44, 3.35), stonePlainMat);
+      cornice.position.y = 4.55; cornice.castShadow = true; g.add(cornice);
+      const cornice2 = new THREE.Mesh(new THREE.BoxGeometry(2.95, 0.3, 2.95), stonePlainMat);
+      cornice2.position.y = 4.92; g.add(cornice2);
+      const pyramid = new THREE.Mesh(new THREE.ConeGeometry(2.0, 1.25, 4), stoneMat);
+      pyramid.position.y = 5.68; pyramid.rotation.y = Math.PI / 4; pyramid.castShadow = true; g.add(pyramid);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 0.5, 8), ironMat);
+      neck.position.y = 6.5; g.add(neck);
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), bridgeLampMat);
+      lantern.position.y = 7.0; g.add(lantern);
+      const capTop = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.42, 8), ironMat);
+      capTop.position.y = 7.55; g.add(capTop);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), ironMat);
+      finial.position.y = 7.86; g.add(finial);
+      // recessed relief panels on the two road-facing sides
+      for (const rz of [0, Math.PI]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.9, 0.12), stonePlainMat);
+        panel.position.set(0, 3.35, 0); panel.rotation.y = rz; panel.translateZ(1.38); g.add(panel);
+        const inset = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.3, 0.14), stoneMat);
+        inset.position.set(0, 3.35, 0); inset.rotation.y = rz; inset.translateZ(1.39); g.add(inset);
+      }
+      bridgeGroup.add(g);
+    }
+  }
+
+  // ornate street lanterns along both sidewalks
+  {
+    const lampSamples = [];
+    for (let i = 12; i < bridgeSamples.length - 10; i += 12) lampSamples.push(bridgeSamples[i]);
+    const count = lampSamples.length * 2;
+    const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.065, 0.12, 4.6, 7), ironMat, count);
+    const collarInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.17, 0.1, 0.24, 7), ironMat, count);
+    const lanternInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.29, 0.5, 6), bridgeLampMat, count);
+    const capInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.36, 0.34, 6), ironMat, count);
+    const finialInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 6, 5), ironMat, count);
+    const m = new THREE.Matrix4();
+    let n = 0;
+    for (const s of lampSamples) {
+      for (const side of [-1, 1]) {
+        const x = s.x + s.rx * side * 7.28, z = s.z + s.rz * side * 7.28, y = s.y + 0.13;
+        m.makeTranslation(x, y + 2.3, z); poleInst.setMatrixAt(n, m);
+        m.makeTranslation(x, y + 4.68, z); collarInst.setMatrixAt(n, m);
+        m.makeTranslation(x, y + 4.98, z); lanternInst.setMatrixAt(n, m);
+        m.makeTranslation(x, y + 5.42, z); capInst.setMatrixAt(n, m);
+        m.makeTranslation(x, y + 5.66, z); finialInst.setMatrixAt(n, m);
+        n++;
+      }
+    }
+    poleInst.castShadow = true;
+    bridgeGroup.add(poleInst, collarInst, lanternInst, capInst, finialInst);
+  }
+
+  // final cap on every balustrade post
+  {
+    const posts = [];
+    for (let i = 4; i < bridgeSamples.length - 3; i += 3) posts.push(bridgeSamples[i]);
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.14, 0.46), stonePlainMat, posts.length * 2);
+    const m = new THREE.Matrix4();
+    let n = 0;
+    for (const s of posts) {
+      for (const side of [-1, 1]) {
+        m.makeTranslation(s.x + s.rx * side * 7.58, s.y + 1.31, s.z + s.rz * side * 7.58);
+        inst.setMatrixAt(n++, m);
+      }
+    }
+    bridgeGroup.add(inst);
+  }
+
+  // Far-end closure: the span is still under repair, so the last section is fenced off.
+  const BRIDGE_BLOCK_INDEX = 150;
+  {
+    const s = bridgeSamples[BRIDGE_BLOCK_INDEX];
+    const g = new THREE.Group();
+    g.position.set(s.x, s.y, s.z);
+    g.rotation.y = Math.atan2(s.tx, s.tz);
+    const jerseyMat = new THREE.MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.92 });
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xd9641f, roughness: 0.7 });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xece5d6, roughness: 0.75 });
+    const amberMat = new THREE.MeshStandardMaterial({ color: 0xffb02e, emissive: 0xff8a12, emissiveIntensity: 2.4, roughness: 0.35 });
+    animated.push((dt, time) => { amberMat.emissiveIntensity = 0.9 + 2.8 * (Math.sin(time * 5.4) > 0 ? 1 : 0.08); });
+    for (const bx of [-4.15, -1.4, 1.4, 4.15]) {
+      const jb = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.92, 0.52), jerseyMat);
+      jb.position.set(bx, 0.46, 0); jb.castShadow = true; g.add(jb);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.26, 0.3), jerseyMat);
+      top.position.set(bx, 1.05, 0); top.castShadow = true; g.add(top);
+      for (const sx of [-0.82, 0.82]) {
+        const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.03), orangeMat);
+        reflector.position.set(bx + sx, 0.68, -0.265); g.add(reflector);
+      }
+    }
+    for (const px of [-4.95, 4.95]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.5, 0.16), ironMat);
+      post.position.set(px, 1.75, 0.3); post.castShadow = true; g.add(post);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), amberMat);
+      lamp.position.set(px, 3.68, 0.3); g.add(lamp);
+    }
+    // striped rail above the sign
+    for (let k = 0; k < 8; k++) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.4, 0.12), k % 2 ? creamMat : orangeMat);
+      seg.position.set(-4.27 + k * 1.22, 3.22, 0.3); seg.castShadow = true; g.add(seg);
+    }
+    const signTex = makeSignTexture('BRIDGE CLOSED', { bg: '#a8341a', fg: '#fff3d6', accent: '#ffd166', border: '#fff3d6', sub: 'NORTHWOOD SPAN · USE THE FERRY', w: 768, h: 256 });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(6.9, 2.05, 0.1), new THREE.MeshStandardMaterial({ color: 0x8f8b83, roughness: 0.8 }));
+    board.position.set(0, 1.95, 0.3); board.castShadow = true; g.add(board);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 1.85), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
+    sign.position.set(0, 1.95, 0.24); sign.rotation.y = Math.PI; g.add(sign);
+    bridgeGroup.add(g);
   }
 
   // -------------------------------------------------------------------------
@@ -649,24 +896,133 @@ export function createWorld(scene, renderer) {
   addLamp(-24, 80.5, false);
   addLamp(2, 78.5, true);
 
+  // ---- Detailed street trees ------------------------------------------------
+  // Shared unit geometries: trees are assembled from bent trunk segments, a
+  // root flare, main limbs + twigs, and layered leaf clusters that are merged
+  // into a handful of meshes per tree (one per foliage tone).
+  const TREE = {
+    flare: new THREE.CylinderGeometry(0.5, 1, 1, 9),
+    trunk: new THREE.CylinderGeometry(0.72, 1, 1, 8),
+    branch: new THREE.CylinderGeometry(0.38, 1, 1, 6),
+    leafLo: new THREE.IcosahedronGeometry(1, 1),
+    leafHi: new THREE.IcosahedronGeometry(1, 2),
+    box: new THREE.BoxGeometry(1, 1, 1),
+  };
+  const treeBarkMat = new THREE.MeshStandardMaterial({ color: 0x5a4531, roughness: 0.95 });
+  const treeSoilMat = new THREE.MeshStandardMaterial({ color: 0x392d22, roughness: 1 });
+  const treePitMat = new THREE.MeshStandardMaterial({ color: 0x8b8374, roughness: 0.88 });
+  const leafGreenMats = [0x3a4d22, 0x53652e, 0x6e7d39, 0x8a9143].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true }));
+  const leafAutumnMats = [0x8d4c22, 0xb06427, 0xc98633, 0xdfb04f].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true }));
+  const _te = new THREE.Euler(), _tq = new THREE.Quaternion(), _tp = new THREE.Vector3(), _ts = new THREE.Vector3(), _tm = new THREE.Matrix4(), _td = new THREE.Vector3();
+  function placedGeo(geo, x, y, z, ry, sx, sy, sz) {
+    const c = geo.clone();
+    _tq.setFromEuler(_te.set(0, ry, 0));
+    _tm.compose(_tp.set(x, y, z), _tq, _ts.set(sx, sy, sz));
+    c.applyMatrix4(_tm);
+    return c;
+  }
+  function limbGeo(geo, ax, ay, az, bx, by, bz, r) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    _td.set(dx / len, dy / len, dz / len);
+    _tq.setFromUnitVectors(Y_AXIS, _td);
+    _tm.compose(_tp.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), _tq, _ts.set(r, len, r));
+    const c = geo.clone();
+    c.applyMatrix4(_tm);
+    return c;
+  }
   function addTree(x, z, scale = 1, autumn = 0) {
     const g = new THREE.Group();
     g.position.set(x, 0.12, z);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * scale, 0.46 * scale, 3.6 * scale, 7), new THREE.MeshStandardMaterial({ color: 0x4d3a2a, roughness: 0.95 }));
-    trunk.position.y = 1.8 * scale; trunk.castShadow = true; g.add(trunk);
-    const cols = autumn ? [0x7d7038, 0x9a7434, 0xb07632] : [0x52623a, 0x66743e, 0x76803f];
-    const blobs = [[0, 4.7, 0, 1.85], [1.25, 4.1, 0.4, 1.25], [-1.1, 4.2, -0.45, 1.35], [0.2, 5.8, -0.2, 1.2], [-0.3, 3.9, 1.1, 1.15]];
-    for (let i = 0; i < blobs.length; i++) {
-      const [bx, by, bz, br] = blobs[i];
-      const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(br * scale, 1), new THREE.MeshStandardMaterial({ color: cols[i % cols.length], roughness: 0.95, flatShading: true }));
-      leaf.position.set(bx * scale, by * scale, bz * scale);
-      leaf.scale.set(1, 0.82, 1);
-      leaf.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-      leaf.castShadow = true;
-      g.add(leaf);
+    g.rotation.y = rng() * Math.PI * 2;
+
+    // soil bed with a stone kerb
+    const soil = new THREE.Mesh(TREE.box, treeSoilMat);
+    soil.position.y = 0.03; soil.scale.set(1.9, 0.06, 1.9); soil.receiveShadow = true; g.add(soil);
+    const kerb = [];
+    for (const [dx, dz, w, d] of [[0, -0.97, 2.08, 0.15], [0, 0.97, 2.08, 0.15], [-0.97, 0, 0.15, 1.8], [0.97, 0, 0.15, 1.8]]) {
+      kerb.push(placedGeo(TREE.box, dx, 0.06, dz, 0, w, 0.13, d));
     }
+    const kerbMesh = new THREE.Mesh(mergeGeometries(kerb, false), treePitMat);
+    kerbMesh.receiveShadow = true; g.add(kerbMesh);
+
+    // trunk: flared root collar + gently bending segments
+    const wood = [];
+    wood.push(limbGeo(TREE.flare, 0, 0.0, 0, 0, 0.82, 0, 0.68));
+    const trunkPts = [[0, 0.02, 0], [0.07, 0.9, 0.03], [-0.05, 2.05, 0.06], [0.06, 3.1, -0.01], [0.14, 4.05, 0.05]];
+    const trunkR = [0.45, 0.37, 0.3, 0.225];
+    for (let i = 0; i < trunkPts.length - 1; i++) {
+      const a = trunkPts[i], b = trunkPts[i + 1];
+      wood.push(limbGeo(TREE.trunk, a[0], a[1], a[2], b[0], b[1], b[2], trunkR[i]));
+    }
+    // main limbs plus secondary twigs reaching up into the crown
+    const branchSpecs = [
+      [2.3, 0.35, 2.15, 1.15, 0.16], [2.7, 2.5, 2.3, 1.05, 0.17], [2.95, 4.5, 2.05, 1.25, 0.15],
+      [3.3, 1.45, 1.95, 1.3, 0.14], [3.5, 5.35, 1.9, 1.25, 0.13], [3.75, 3.4, 1.6, 1.4, 0.12],
+    ];
+    for (const [fy, ang, out, up, r] of branchSpecs) {
+      const bx = Math.cos(ang) * out, bz = Math.sin(ang) * out;
+      wood.push(limbGeo(TREE.branch, 0.02, fy, 0.02, bx, fy + up, bz, r));
+      const bx2 = bx * 0.58 + Math.cos(ang + 0.85) * 0.6, bz2 = bz * 0.58 + Math.sin(ang + 0.85) * 0.6;
+      wood.push(limbGeo(TREE.branch, bx * 0.56, fy + up * 0.56, bz * 0.56, bx2, fy + up + 0.6, bz2, r * 0.48));
+    }
+    const trunkMesh = new THREE.Mesh(mergeGeometries(wood, false), treeBarkMat);
+    trunkMesh.castShadow = true; trunkMesh.receiveShadow = true;
+    g.add(trunkMesh);
+
+    // layered crown: top dome, upper ring, wide mid ring, drooping skirt
+    const canopy = new THREE.Group();
+    g.add(canopy);
+    const mats = autumn ? leafAutumnMats : leafGreenMats;
+    const buckets = mats.map(() => []);
+    function clump(cx, cy, cz, r, hi, ci) {
+      const geo = (hi ? TREE.leafHi : TREE.leafLo).clone();
+      _tq.setFromEuler(_te.set((rng() - 0.5) * 0.7, rng() * 6.28, (rng() - 0.5) * 0.7));
+      _tm.compose(
+        _tp.set(cx, cy, cz), _tq,
+        _ts.set(r * (0.94 + rng() * 0.16), r * (0.74 + rng() * 0.14), r * (0.94 + rng() * 0.16)),
+      );
+      geo.applyMatrix4(_tm);
+      buckets[ci % mats.length].push(geo);
+    }
+    clump(0.12, 6.25, 0.02, 2.0, true, 0);
+    clump(0.72, 6.85, 0.3, 1.3, false, 1);
+    clump(-0.62, 6.7, -0.35, 1.25, false, 2);
+    clump(0.0, 7.0, -0.5, 1.2, false, 3);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.35;
+      const rad = 1.5 + rng() * 0.45;
+      clump(Math.cos(a) * rad, 5.65 + rng() * 0.6, Math.sin(a) * rad, 1.2 + rng() * 0.3, false, 1 + i);
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + 0.9;
+      const rad = 2.1 + rng() * 0.45;
+      clump(Math.cos(a) * rad, 4.7 + rng() * 0.65, Math.sin(a) * rad, 1.2 + rng() * 0.35, false, 2 + i);
+    }
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 1.75;
+      const rad = 1.8 + rng() * 0.4;
+      clump(Math.cos(a) * rad, 3.75 + rng() * 0.4, Math.sin(a) * rad, 0.95 + rng() * 0.25, false, i);
+    }
+    clump(0.95, 5.0, -0.95, 1.3, false, 2);
+    clump(-1.0, 5.05, 0.9, 1.25, false, 3);
+    for (let ci = 0; ci < mats.length; ci++) {
+      if (!buckets[ci].length) continue;
+      const leaf = new THREE.Mesh(mergeGeometries(buckets[ci], false), mats[ci]);
+      leaf.castShadow = true;
+      canopy.add(leaf);
+    }
+
+    g.scale.setScalar(scale);
     propGroup.add(g);
-    colliders.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - 0.5, maxZ: z + 0.5, label: 'tree' });
+    // gentle breeze sway on the foliage only
+    const phase = rng() * 6.28;
+    animated.push((dt, time) => {
+      canopy.rotation.z = Math.sin(time * 0.8 + phase) * 0.017;
+      canopy.rotation.x = Math.cos(time * 0.63 + phase * 1.4) * 0.012;
+    });
+    const cr = 0.58 * scale;
+    colliders.push({ minX: x - cr, maxX: x + cr, minZ: z - cr, maxZ: z + cr, label: 'tree' });
   }
   addTree(-55, 44, 1.1, 0);
   addTree(-45, 55, 1.25, 1);
@@ -676,6 +1032,10 @@ export function createWorld(scene, renderer) {
   addTree(-8, 72, 1.1, 0);
   addTree(4, 65, 0.95, 1);
   addTree(-61, 72, 0.95, 0);
+  addTree(-56.5, 51.5, 1.15, 0);
+  addTree(-42.5, 59.5, 1.0, 1);
+  addTree(-18, 38, 1.0, 0);
+  addTree(-33, 34, 0.92, 1);
 
   function addTrashCan(x, z) {
     const g = new THREE.Group();
@@ -1145,7 +1505,10 @@ export function createWorld(scene, renderer) {
   function groundHeightAt(x, z) {
     if (z < -46) {
       const nb = nearestBridge(x, z);
-      if (nb && nb.distSq < (WORLD.BRIDGE_HALF + 1.0) * (WORLD.BRIDGE_HALF + 1.0) && z < -51.5) return nb.sample.y;
+      if (nb && nb.distSq < (WORLD.BRIDGE_HALF + 1.0) * (WORLD.BRIDGE_HALF + 1.0) && z < -51.5) {
+        // sidewalks sit a curb-height above the road deck
+        return nb.sample.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
+      }
     }
     if (x >= WORLD.PROM_X0 - 0.3 && x <= WORLD.PROM_X1 + 0.3 && z >= WORLD.PROM_Z0 - 0.3 && z <= WORLD.PROM_Z1 + 0.3) return 0.12;
     return 0.04;
@@ -1170,6 +1533,14 @@ export function createWorld(scene, renderer) {
         pos.x -= nb.sample.rx * excess;
         pos.z -= nb.sample.rz * excess;
         hit.hit = true; hit.nx = -Math.sign(nb.lateral) * nb.sample.rx; hit.nz = -Math.sign(nb.lateral) * nb.sample.rz;
+      }
+      // The far end is barricaded: stop short of the road-closed line.
+      const endS = bridgeSamples[BRIDGE_BLOCK_INDEX];
+      const past = (pos.x - endS.x) * endS.tx + (pos.z - endS.z) * endS.tz;
+      if (past > -1.1) {
+        const push = past + 1.1;
+        pos.x -= endS.tx * push; pos.z -= endS.tz * push;
+        hit.hit = true; hit.nx = -endS.tx; hit.nz = -endS.tz;
       }
       return hit;
     }
@@ -1250,6 +1621,8 @@ export function createWorld(scene, renderer) {
     }
     trafficSamples.total = d;
   }
+  // Normalised position of the far-end barricade along the combined traffic path.
+  const bridgeGateT = trafficSamples[roadSamples.length + BRIDGE_BLOCK_INDEX - 2].cdist / trafficSamples.total;
   function sampleTrafficAt(t) {
     const total = trafficSamples.total;
     const target = clamp(t, 0, 1) * total;
@@ -1294,6 +1667,6 @@ export function createWorld(scene, renderer) {
   return {
     colliders, roadSamples, bridgeSamples, trafficSamples, sampleTrafficAt, groundHeightAt, nearestBridge, onBridge,
     constrainToWalkable, resolveColliders, isBlocked, update, sun, sunOffset, checkerTex, stoneMat, stonePlainMat, ironMat,
-    makeSignTexture, makeTransparentTextTexture, darkSteelMat,
+    makeSignTexture, makeTransparentTextTexture, darkSteelMat, bridgeGateT,
   };
 }

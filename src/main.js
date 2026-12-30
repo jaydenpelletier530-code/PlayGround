@@ -131,6 +131,7 @@ function boot() {
     human: createHumanoid({
       jacket: 0x6d3f24, jacketDark: 0x4a2a17, pants: 0x25364c, shoes: 0x2b1c14,
       shirt: 0xd6cfc0, hair: 0x1b1410, armed: true, scale: 0.97,
+      hairStyle: 'short', beard: true, chain: true, watch: true, glasses: false,
     }),
   };
   scene.add(player.human.root);
@@ -323,7 +324,7 @@ function boot() {
       missionId = -1, removeAfter = 8, onDeath = null,
     } = opts;
     const human = kind === 'officer'
-      ? createEnemy({ jacket: 0x1d2c45, jacketDark: 0x152033, pants: 0x18202e, shirt: 0x9fb7d6, cap: 0x1d2c45, bandana: null })
+      ? createEnemy({ jacket: 0x1d2c45, jacketDark: 0x152033, pants: 0x18202e, shirt: 0x9fb7d6, cap: 0x1d2c45, bandana: null, badge: true, tie: 0x151d2c, glasses: true })
       : createEnemy();
     scene.add(human.root);
     const e = {

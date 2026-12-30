@@ -403,9 +403,12 @@ export function stepTrafficVehicle(v, dt, world) {
   const total = world.trafficSamples.total;
   const sgn = ai.dir;
   let t = ai.t + (sgn * ai.speed * dt) / total;
-  if (t > 0.985) t = 0.02;
-  if (t < 0.015) t = 0.98;
-  ai.t = t;
+  // Traffic turns around at the barricaded far end of the bridge.
+  const gateT = world.bridgeGateT ?? 0.96;
+  if (t > gateT) t = 0.02;
+  if (t < 0.015) t = gateT - 0.004;
+  ai.t = Math.min(t, gateT);
+  t = ai.t;
   const s = world.sampleTrafficAt(t);
   const lane = ai.lane;
   const x = s.x + s.rx * lane, z = s.z + s.rz * lane;
