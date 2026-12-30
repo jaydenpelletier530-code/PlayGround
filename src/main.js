@@ -1,0 +1,1869 @@
+import '@fontsource/bebas-neue/400.css';
+import '@fontsource/barlow-condensed/500.css';
+import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/barlow-condensed/800.css';
+import './style.css';
+import * as THREE from 'three';
+import { createWorld, WORLD } from './world.js';
+import { createHumanoid, animateHumanoid, createPed, createEnemy, getMuzzleWorld } from './character.js';
+import {
+  createVehicle, stepVehicle, updateSirenVisual, spawnTrafficVehicle, stepTrafficVehicle,
+} from './vehicles.js';
+import { GameAudio } from './audio.js';
+import { Minimap } from './minimap.js';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const wrapAngle = (a) => {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+};
+const lerpAngle = (a, b, t) => a + wrapAngle(b - a) * t;
+const $ = (id) => document.getElementById(id);
+
+const SPAWN = { x: -30, z: -34, heading: 0 };
+const TAXI_SPOT = { x: 3.0, z: -34, heading: 0 };
+const GARAGE = { x: 148, z: 77.2 };
+const LOT = { x: 40.5, z: -13 };
+const BOARDWALK_MEET = { x: -30, z: -40 };
+const TRAFFIC_COUNT = 8;
+const MAG_SIZE = 12;
+const MAX_RESERVE = 120;
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+try {
+  boot();
+} catch (err) {
+  console.error(err);
+  const f = $('fatal-error');
+  if (f) {
+    f.classList.remove('hidden');
+    f.textContent = 'Could not start Liberty City: ' + (err && err.message ? err.message : err) + '. Try a WebGL-capable browser.';
+  }
+}
+
+function boot() {
+  const el = {
+    canvas: $('game-canvas'), hud: $('hud'),
+    missionKicker: $('mission-kicker-text'), missionTitle: $('mission-title'), missionObjective: $('mission-objective'),
+    missionDistance: $('mission-distance'), distanceText: $('distance-text'),
+    distanceArrow: document.querySelector('#mission-distance .arrow'),
+    wantedLabel: $('wanted-label'), stars: Array.from(document.querySelectorAll('#wanted-stars .star')),
+    money: $('money'), ammo: $('ammo'),
+    vehicleHud: $('vehicle-hud'), speed: $('speed'), carHealthFill: $('car-health-fill'), carName: $('car-name'),
+    crosshair: $('crosshair'), hitMarker: $('hit-marker'),
+    interactPrompt: $('interact-prompt'), interactText: $('interact-text'),
+    toastContainer: $('toast-container'), missionBanner: $('mission-banner'),
+    bannerKicker: $('banner-kicker'), bannerTitle: $('banner-title'), bannerSub: $('banner-sub'),
+    hintBar: $('hint-bar'), pauseBtn: $('pause-btn'),
+    touchControls: $('touch-controls'), joystick: $('joystick'), joystickKnob: $('joystick-knob'),
+    btnFire: $('btn-fire'), btnJump: $('btn-jump'), btnEnter: $('btn-enter'),
+    startScreen: $('start-screen'), startBtn: $('start-btn'),
+    pauseScreen: $('pause-screen'), resumeBtn: $('resume-btn'), restartBtn: $('restart-btn'),
+    wastedOverlay: $('wasted-overlay'),
+    completeOverlay: $('complete-overlay'), completeMoney: $('complete-money'),
+    completeShots: $('complete-shots'), completeDeaths: $('complete-deaths'),
+    roamBtn: $('roam-btn'), completeRestartBtn: $('complete-restart-btn'),
+    damageFlash: $('damage-flash'), minimapCanvas: $('minimap'),
+    clock: $('clock'), district: $('district'), weather: $('weather'),
+  };
+
+  // -------------------------------------------------------------------------
+  // Renderer / scene / camera / world
+  // -------------------------------------------------------------------------
+  const renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 900);
+  camera.position.set(-4, 4.8, -6);
+
+  const world = createWorld(scene, renderer);
+  const audio = new GameAudio();
+  const minimap = new Minimap(el.minimapCanvas);
+
+  const clock = new THREE.Clock();
+  let time = 0;
+
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+  const S = {
+    started: false, paused: false, dead: false, overlayOpen: false, storyComplete: false,
+    deathTimer: 0, startDelay: 0, hintTimer: 0, hintFaded: false,
+    money: 0, shots: 0, deaths: 0, missionsDone: 0,
+    wanted: 0, wantedEvade: 0, wantedCooldown: 0, evading: false, copSpawnTimer: 0, sirenProx: 0, sirenActive: false,
+    shake: 0, flash: 0, crashCooldown: 0, trafficHitCooldown: 0, trafficRespawn: 5, lastPedCrimeToast: -10,
+    shootTimer: 0, reloading: false, reloadTimer: 0, recoil: 0, lastShotAt: -10, muted: false,
+    pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
+    throttleSmoothed: 0, nearVehicle: null,
+  };
+  const mission = { active: false, state: {}, t: 0 };
+  let cameraYaw = 0;
+  let cameraPitch = 0.07;
+  let vehicleCamHold = 0;
+
+  const keys = new Set();
+  const joy = { x: 0, y: 0 };
+  let joyId = null;
+  let touchFire = false, touchJump = false, jumpQueued = false, aimHeld = false;
+  let lookPointer = null, lookLastX = 0, lookLastY = 0, lookMoved = 0, lookIsMouse = false, lookButton = 0;
+
+  // -------------------------------------------------------------------------
+  // Player
+  // -------------------------------------------------------------------------
+  const player = {
+    pos: new THREE.Vector3(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z),
+    heading: SPAWN.heading, vy: 0, grounded: true, health: 100, armor: 0,
+    ammo: MAG_SIZE, reserve: 72, inVehicle: false, sprinting: false, stepPhase: 0,
+    human: createHumanoid({
+      jacket: 0x6d3f24, jacketDark: 0x4a2a17, pants: 0x25364c, shoes: 0x2b1c14,
+      shirt: 0xd6cfc0, hair: 0x1b1410, armed: true, scale: 0.97,
+    }),
+  };
+  scene.add(player.human.root);
+  player.human.root.position.copy(player.pos);
+
+  // -------------------------------------------------------------------------
+  // Entities
+  // -------------------------------------------------------------------------
+  const parked = [];
+  const traffic = [];
+  const copUnits = [];
+  const peds = [];
+  const enemies = [];
+  const transients = [];
+  let currentVehicle = null;
+  let taxi = null;
+
+  function allVehicles() {
+    const list = parked.slice();
+    for (const v of traffic) list.push(v);
+    for (const c of copUnits) if (c.vehicle) list.push(c.vehicle);
+    if (currentVehicle) list.push(currentVehicle);
+    return list;
+  }
+
+  function addParked(type, x, z, heading, opts = {}) {
+    const v = createVehicle(scene, world, type, { ...opts, x, z, heading, parked: true });
+    v.root.userData.entity = v;
+    v.health = 100; v.maxHealth = 100; v._destroyed = false;
+    parked.push(v);
+    return v;
+  }
+
+  function spawnTaxi() {
+    taxi = addParked('taxi', TAXI_SPOT.x, TAXI_SPOT.z, TAXI_SPOT.heading, { name: 'Liberty Cab', label: 'Liberty Cab' });
+    return taxi;
+  }
+
+  function spawnTraffic(t, dir, type) {
+    const v = createVehicle(scene, world, type, { x: 0, z: 0, heading: 0 });
+    v.root.userData.entity = v;
+    v._destroyed = false;
+    v.ai = { t, dir, lane: dir > 0 ? 2.2 : -2.2, baseSpeed: 7.4 + Math.random() * 3.2, speed: 7 };
+    spawnTrafficVehicle(v, t, dir, v.ai.lane, world);
+    traffic.push(v);
+    return v;
+  }
+
+  // --- Tracers --------------------------------------------------------------
+  const TRACER_COUNT = 10;
+  const tracers = [];
+  for (let i = 0; i < TRACER_COUNT; i++) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0, depthWrite: false });
+    const line = new THREE.Line(geo, mat);
+    line.frustumCulled = false; line.visible = false;
+    scene.add(line);
+    tracers.push({ line, mat, geo, life: 0, max: 0.08 });
+  }
+  let tracerIdx = 0;
+  function spawnTracer(a, b, color = 0xffe2a8, life = 0.08) {
+    const tr = tracers[tracerIdx++ % TRACER_COUNT];
+    const p = tr.geo.attributes.position;
+    p.setXYZ(0, a.x, a.y, a.z); p.setXYZ(1, b.x, b.y, b.z); p.needsUpdate = true;
+    tr.mat.color.setHex(color); tr.mat.opacity = 0.95; tr.life = life; tr.max = life; tr.line.visible = true;
+  }
+  function updateTracers(dt) {
+    for (const tr of tracers) {
+      if (tr.life > 0) {
+        tr.life -= dt;
+        tr.mat.opacity = Math.max(0, tr.life / tr.max) * 0.95;
+        if (tr.life <= 0) tr.line.visible = false;
+      }
+    }
+  }
+
+  // --- Objective beacon -----------------------------------------------------
+  const marker = new THREE.Group();
+  const markerRingMat = new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+  const markerRing = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.28, 40), markerRingMat);
+  markerRing.rotation.x = -Math.PI / 2; markerRing.position.y = 0.07;
+  const markerRing2 = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.64, 40), markerRingMat.clone());
+  markerRing2.rotation.x = -Math.PI / 2; markerRing2.position.y = 0.07;
+  const markerBeamMat = new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.9, 9, 20, 1, true), markerBeamMat);
+  markerBeam.position.y = 4.5;
+  marker.add(markerRing, markerRing2, markerBeam);
+  marker.visible = false;
+  scene.add(marker);
+
+  // -------------------------------------------------------------------------
+  // Vehicle placement
+  // -------------------------------------------------------------------------
+  spawnTaxi();
+  // Parked cars on the road spline (curb lane)
+  {
+    const us = [0.07, 0.2, 0.34, 0.5, 0.64, 0.78];
+    const types = ['sedan', 'suv', 'sedan', 'sports', 'sedan', 'suv'];
+    us.forEach((u, i) => {
+      const s = world.roadSamples[Math.floor(u * (world.roadSamples.length - 1))];
+      const lane = i % 2 === 0 ? 4.1 : -4.1;
+      const x = s.x + s.rx * lane, z = s.z + s.rz * lane;
+      const heading = lane > 0 ? Math.atan2(s.tx, -s.tz) : Math.atan2(-s.tx, s.tz);
+      if (!world.isBlocked(x, z, 2.0)) addParked(types[i], x, z, heading);
+    });
+  }
+  // Parked cars around the city grid
+  addParked('sedan', 100, 22.2, Math.PI / 2);
+  addParked('taxi', 150, 77.9, -Math.PI / 2, { name: 'Liberty Cab' });
+  addParked('suv', 72.3, 110, 0);
+  addParked('sedan', 123.7, 52, Math.PI);
+  addParked('taxi', 85, 82.3, Math.PI / 2, { name: 'Liberty Cab' });
+  addParked('sedan', 160, 27.8, -Math.PI / 2);
+  addParked('suv', 177.8, 100, 0);
+  addParked('sedan', 72.3, 160, 0);
+  addParked('sports', 37.5, -3.5, 0.2);
+  addParked('suv', 100, 132.2, -Math.PI / 2);
+
+  // Traffic loop
+  {
+    const types = ['sedan', 'taxi', 'suv', 'sedan', 'sports', 'taxi', 'sedan', 'suv'];
+    for (let i = 0; i < TRAFFIC_COUNT; i++) {
+      const t = 0.03 + (i / TRAFFIC_COUNT) * 0.94 + (Math.random() - 0.5) * 0.02;
+      const dir = i % 2 === 0 ? 1 : -1;
+      spawnTraffic(t, dir, types[i % types.length]);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Pedestrians
+  // -------------------------------------------------------------------------
+  const PED_ROUTES = [
+    [{ x: -22, z: -44 }, { x: -22, z: 28 }, { x: -24, z: 66 }],
+    [{ x: -4, z: -42 }, { x: -2, z: 20 }, { x: -6, z: 74 }],
+    [{ x: -40, z: -40 }, { x: -42, z: -6 }, { x: -36, z: 30 }],
+    [{ x: -52, z: -44 }, { x: -50, z: -6 }, { x: -54, z: 34 }],
+    [{ x: -58, z: -40 }, { x: -14, z: -41 }],
+    [{ x: -34, z: 4 }, { x: -8, z: 12 }, { x: -30, z: 36 }],
+    [{ x: 46, z: 18.5 }, { x: 118, z: 18.5 }],
+    [{ x: 150, z: 18.5 }, { x: 228, z: 18.5 }],
+    [{ x: 40, z: -30 }, { x: 34, z: -26 }, { x: 34, z: 14 }],
+    [{ x: -30, z: 76 }, { x: 0, z: 76 }],
+  ];
+
+  function spawnPed(routeIndex, frac = Math.random()) {
+    const route = PED_ROUTES[routeIndex];
+    const f = clamp(frac, 0, 0.94) * (route.length - 1);
+    const seg = Math.min(Math.floor(f), route.length - 2);
+    const k = f - seg;
+    const a = route[seg], b = route[seg + 1];
+    const x = a.x + (b.x - a.x) * k, z = a.z + (b.z - a.z) * k;
+    const human = createPed({ variant: Math.floor(Math.random() * 6) });
+    scene.add(human.root);
+    const p = {
+      kind: 'ped', human, homeRoute: routeIndex, route, dir: 1, wpIndex: seg + 1,
+      pos: new THREE.Vector3(x, world.groundHeightAt(x, z), z),
+      heading: Math.atan2(b.x - a.x, -(b.z - a.z)), speed: 1.1 + Math.random() * 0.55,
+      wait: Math.random() * 2, panic: 0, health: 55, dead: false, deadTime: 0,
+    };
+    human.hitMesh.userData.entity = p;
+    human.root.position.copy(p.pos);
+    human.root.rotation.y = -p.heading;
+    peds.push(p);
+    return p;
+  }
+  for (let i = 0; i < PED_ROUTES.length; i++) spawnPed(i);
+  spawnPed(0, 0.55); spawnPed(6, 0.4); spawnPed(4, 0.3);
+
+  // -------------------------------------------------------------------------
+  // Temp objects
+  // -------------------------------------------------------------------------
+  const _ray = new THREE.Raycaster();
+  const _camOrigin = new THREE.Vector3();
+  const _camDir = new THREE.Vector3();
+  const _tmpA = new THREE.Vector3();
+  const _tmpB = new THREE.Vector3();
+  const _tmpC = new THREE.Vector3();
+  const _tmpD = new THREE.Vector3();
+  const _tmpE = new THREE.Vector3();
+  const _muzzle = new THREE.Vector3();
+  const _camTarget = new THREE.Vector3();
+
+  // -------------------------------------------------------------------------
+  // Enemies / officers
+  // -------------------------------------------------------------------------
+  function spawnEnemy(opts = {}) {
+    const {
+      x = 0, z = 0, kind = 'enemy', health = 45, aggro = true, preferred = 11,
+      missionId = -1, removeAfter = 8, onDeath = null,
+    } = opts;
+    const human = kind === 'officer'
+      ? createEnemy({ jacket: 0x1d2c45, jacketDark: 0x152033, pants: 0x18202e, shirt: 0x9fb7d6, cap: 0x1d2c45, bandana: null })
+      : createEnemy();
+    scene.add(human.root);
+    const e = {
+      kind, human, mission: missionId,
+      pos: new THREE.Vector3(x, world.groundHeightAt(x, z), z),
+      heading: Math.random() * 6.28, health, maxHealth: health, dead: false, deadTime: 0,
+      cooldown: 0.7 + Math.random() * 1.2, aggro, speed: kind === 'officer' ? 3.5 : 2.6, preferred,
+      onDeath, removeAfter, strafeDir: Math.random() < 0.5 ? -1 : 1, strafeTimer: 1 + Math.random() * 2,
+      recoil: 0, leaveTimer: 0,
+    };
+    human.hitMesh.userData.entity = e;
+    human.root.position.copy(e.pos);
+    human.root.rotation.y = -e.heading;
+    enemies.push(e);
+    return e;
+  }
+
+  function removeEnemy(e) {
+    const i = enemies.indexOf(e);
+    if (i >= 0) enemies.splice(i, 1);
+    scene.remove(e.human.root);
+  }
+
+  function killEnemy(e) {
+    if (e.dead) return;
+    e.dead = true; e.deadTime = 0; e.aggro = false; e.human.dead = true;
+    audio.hit();
+    if (e.kind === 'officer') addWanted(1);
+    if (e.onDeath) e.onDeath(e);
+  }
+
+  function damageEnemy(e, dmg) {
+    if (e.dead) return;
+    e.health -= dmg; e.aggro = true;
+    audio.hit();
+    if (e.health <= 0) killEnemy(e);
+  }
+
+  function panicPeds(x, z, radius) {
+    for (const p of peds) {
+      if (p.dead) continue;
+      const dx = p.pos.x - x, dz = p.pos.z - z;
+      if (dx * dx + dz * dz < radius * radius) p.panic = Math.max(p.panic, 3.5 + Math.random() * 2.5);
+    }
+  }
+
+  function updatePeds(dt) {
+    for (const p of peds) {
+      if (p.dead) {
+        animateHumanoid(p.human, { speed: 0, dt, time });
+        p.deadTime += dt;
+        if (p.deadTime > 14) respawnPed(p);
+        continue;
+      }
+      let speed = 0, running = false;
+      if (p.panic > 0) {
+        p.panic -= dt;
+        let dx = p.pos.x - player.pos.x, dz = p.pos.z - player.pos.z;
+        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        p.pos.x += dx * 4.1 * dt; p.pos.z += dz * 4.1 * dt;
+        p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+        speed = 4.1; running = true;
+      } else if (p.wait > 0) {
+        p.wait -= dt;
+      } else {
+        const wp = p.route[p.wpIndex];
+        const dx = wp.x - p.pos.x, dz = wp.z - p.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.5) {
+          p.wpIndex += p.dir;
+          if (p.wpIndex >= p.route.length) { p.wpIndex = p.route.length - 2; p.dir = -1; p.wait = 1 + Math.random() * 2.5; }
+          else if (p.wpIndex < 0) { p.wpIndex = 1; p.dir = 1; p.wait = 1 + Math.random() * 2.5; }
+          else if (Math.random() < 0.25) p.wait = 0.6 + Math.random() * 1.5;
+        } else {
+          const nx = dx / d, nz = dz / d;
+          p.heading = lerpAngle(p.heading, Math.atan2(nx, -nz), Math.min(1, dt * 7));
+          p.pos.x += nx * p.speed * dt; p.pos.z += nz * p.speed * dt;
+          speed = p.speed;
+        }
+      }
+      world.constrainToWalkable(p.pos, 0.35);
+      world.resolveColliders(p.pos, 0.35);
+      p.pos.y = world.groundHeightAt(p.pos.x, p.pos.z);
+      p.human.root.position.copy(p.pos);
+      p.human.root.rotation.y = -p.heading;
+      animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
+    }
+  }
+
+  function respawnPed(p) {
+    const route = p.route;
+    const frac = Math.random() * 0.85;
+    const f = frac * (route.length - 1);
+    const seg = Math.min(Math.floor(f), route.length - 2);
+    const k = f - seg;
+    const a = route[seg], b = route[seg + 1];
+    p.pos.set(a.x + (b.x - a.x) * k, 0, a.z + (b.z - a.z) * k);
+    p.pos.y = world.groundHeightAt(p.pos.x, p.pos.z);
+    p.dead = false; p.deadTime = 0; p.health = 55; p.panic = 0; p.wait = 0.5;
+    p.dir = 1; p.wpIndex = seg + 1;
+    p.human.dead = false; p.human.deadTime = 0;
+    p.human.rig.rotation.set(0, 0, 0); p.human.rig.position.set(0, 0, 0);
+    p.human.root.position.copy(p.pos);
+  }
+
+  function damagePed(p, dmg) {
+    if (p.dead) return;
+    p.health -= dmg; p.panic = 6;
+    audio.hit();
+    if (p.health <= 0) {
+      p.dead = true; p.deadTime = 0; p.human.dead = true;
+      addWanted(1);
+      if (time - S.lastPedCrimeToast > 3) {
+        S.lastPedCrimeToast = time;
+        toast('LCPD', 'Civilian down — the LCPD is on alert.', 2800);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Wanted level / police
+  // -------------------------------------------------------------------------
+  function addWanted(n) {
+    if (S.dead || S.overlayOpen) return;
+    const before = S.wanted;
+    S.wanted = clamp(S.wanted + n, 0, 5);
+    S.wantedEvade = 0; S.wantedCooldown = 0; S.evading = false;
+    if (S.wanted > before) S.copSpawnTimer = Math.min(S.copSpawnTimer, 0.5);
+  }
+
+  function clearCops() {
+    for (const u of copUnits) if (u.vehicle) scene.remove(u.vehicle.root);
+    copUnits.length = 0;
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].kind === 'officer') { scene.remove(enemies[i].human.root); enemies.splice(i, 1); }
+    }
+    S.wanted = 0; S.evading = false; S.wantedEvade = 0; S.wantedCooldown = 0;
+    S.sirenActive = false;
+    audio.updateSiren(false, 0);
+  }
+
+  function findCopSpawn() {
+    const px = player.pos.x, pz = player.pos.z;
+    const cands = [];
+    for (const z of [22.2, 82.2, 132.2]) for (const dx of [-55, 55, -85, 85]) cands.push({ x: clamp(px + dx, 44, 238), z });
+    for (const x of [72.3, 123.7, 177.8]) for (const dz of [-55, 55, -85, 85]) cands.push({ x, z: clamp(pz + dz, -26, 215) });
+    for (const minDist of [34, 20, 0]) {
+      let best = null, bestScore = Infinity;
+      for (const c of cands) {
+        const d = Math.hypot(c.x - px, c.z - pz);
+        if (d < minDist) continue;
+        if (world.isBlocked(c.x, c.z, 2.3)) continue;
+        const score = Math.abs(d - 62) + Math.random() * 14;
+        if (score < bestScore) { bestScore = score; best = c; }
+      }
+      if (best) return best;
+    }
+    return { x: 72.3, z: clamp(pz + 50, -26, 215) };
+  }
+
+  function spawnCop() {
+    const spot = findCopSpawn();
+    const v = createVehicle(scene, world, 'police', { x: spot.x, z: spot.z, heading: 0 });
+    v.root.userData.entity = v;
+    v._destroyed = false;
+    v.maxHealth = 150; v.health = 150; v.isPolice = true; v.sirenOn = true; v.parked = false;
+    const dx = player.pos.x - spot.x, dz = player.pos.z - spot.z;
+    v.heading = Math.atan2(dx, -dz);
+    v.root.rotation.y = -v.heading;
+    const unit = { vehicle: v, shootTimer: 0.9 + Math.random() * 0.8, stuck: 0, reverse: 0, idleTimer: 0, officerSpawned: false, crashCd: 0 };
+    copUnits.push(unit);
+    return unit;
+  }
+
+  function removeCopUnit(unit) {
+    const i = copUnits.indexOf(unit);
+    if (i >= 0) copUnits.splice(i, 1);
+    if (unit.vehicle) scene.remove(unit.vehicle.root);
+  }
+
+  function updateWanted(dt) {
+    let nearest = Infinity;
+    for (const c of copUnits) {
+      if (!c.vehicle) continue;
+      const d = Math.hypot(c.vehicle.pos.x - player.pos.x, c.vehicle.pos.z - player.pos.z);
+      if (d < nearest) nearest = d;
+    }
+    for (const e of enemies) {
+      if (e.dead || e.kind !== 'officer') continue;
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+      if (d < nearest) nearest = d;
+    }
+    S.sirenProx = nearest < 100 ? clamp(1 - nearest / 100, 0, 1) : 0;
+    S.sirenActive = S.wanted > 0 && copUnits.length > 0;
+
+    if (S.wanted <= 0) { S.evading = false; S.wantedEvade = 0; return; }
+    if (nearest < 24) { S.wantedEvade = 0; S.evading = false; }
+    else {
+      S.wantedEvade += dt; S.evading = true;
+      if (S.wantedEvade > 9) {
+        S.wanted--; S.wantedEvade = 0;
+        if (S.wanted === 0) { S.evading = false; toast('LCPD', 'You lost the heat. Stay out of trouble.', 3000); }
+        else toast('LCPD', 'Heat cooling down…', 1800);
+      }
+    }
+    S.copSpawnTimer -= dt;
+    if (S.wanted > 0 && copUnits.length < Math.min(3, S.wanted) && S.copSpawnTimer <= 0) {
+      spawnCop();
+      S.copSpawnTimer = 1.7;
+    }
+  }
+
+  function updateCops(dt) {
+    for (const u of copUnits.slice()) {
+      if (!copUnits.includes(u)) continue;
+      const v = u.vehicle;
+      if (!v) continue;
+      const tgt = currentVehicle ? currentVehicle.pos : player.pos;
+      const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      updateSirenVisual(v, time);
+      u.crashCd = Math.max(0, u.crashCd - dt);
+
+      if (S.wanted <= 0 || S.dead) {
+        v.sirenOn = false; u.idleTimer += dt;
+        if (u.idleTimer > 4) { removeCopUnit(u); continue; }
+        const away = Math.atan2(-dx, dz);
+        const diff = wrapAngle(away - v.heading);
+        stepVehicle(v, dt, { throttle: 0.3, steer: clamp(diff * 1.6, -1, 1), handbrake: false }, world);
+        continue;
+      }
+
+      const desired = Math.atan2(dx, -dz);
+      const diff = wrapAngle(desired - v.heading);
+      let steer = clamp(diff * 2.0, -1, 1);
+      let throttle = dist > 11 ? 0.92 : (Math.abs(v.speed) > 5 ? -0.45 : 0.15);
+      if (Math.abs(v.speed) < 1.2 && throttle > 0.3) u.stuck += dt; else u.stuck = Math.max(0, u.stuck - dt * 0.6);
+      if (u.stuck > 1.3) { u.reverse = 1.0; u.stuck = 0; }
+      if (u.reverse > 0) { u.reverse -= dt; throttle = -0.85; steer = -steer; }
+      stepVehicle(v, dt, { throttle, steer, handbrake: false }, world);
+      if (dist > 20) {
+        const cap = Math.min(23, 19 + (dist - 20) * 0.06);
+        if (v.speed > cap) { const k = cap / v.speed; v.vel.x *= k; v.vel.z *= k; v.speed = cap; }
+      }
+      if (v.impact > 0.35 && u.crashCd <= 0) {
+        u.crashCd = 0.6;
+        audio.crash(v.impact * 0.8);
+        v.health -= v.impact * 14;
+      }
+      if (v.health <= 0) { destroyVehicle(v); continue; }
+
+      u.shootTimer -= dt;
+      if (dist < 24 && u.shootTimer <= 0) {
+        u.shootTimer = 0.9 + Math.random() * 0.9;
+        _tmpB.copy(v.pos); _tmpB.y += 1.25;
+        _tmpC.copy(tgt); _tmpC.y += 1.0;
+        const hitChance = clamp(0.5 - dist * 0.012, 0.14, 0.46);
+        const hit = Math.random() < hitChance;
+        _tmpD.copy(_tmpC);
+        if (!hit) { _tmpD.x += (Math.random() - 0.5) * 2.4; _tmpD.y += (Math.random() - 0.3) * 1.2; _tmpD.z += (Math.random() - 0.5) * 2.4; }
+        spawnTracer(_tmpB, _tmpD, 0xffd27a, 0.07);
+        audio.noise(0.12, 0.17, 1500, 'bandpass', 0.8);
+        if (hit) {
+          if (currentVehicle) { damageVehicle(currentVehicle, 5 + Math.random() * 4); damagePlayer(1.2); }
+          else damagePlayer(5 + Math.random() * 4);
+        }
+      }
+
+      if (!u.officerSpawned && dist < 13 && !currentVehicle && !S.dead) {
+        u.officerSpawned = true;
+        const rx = Math.cos(v.heading), rz = Math.sin(v.heading);
+        let ox = v.pos.x + rx * 2.4, oz = v.pos.z + rz * 2.4;
+        if (world.isBlocked(ox, oz, 0.5)) { ox = v.pos.x - rx * 2.4; oz = v.pos.z - rz * 2.4; }
+        if (!world.isBlocked(ox, oz, 0.5)) {
+          spawnEnemy({ x: ox, z: oz, kind: 'officer', health: 55, aggro: true, preferred: 13, removeAfter: 12 });
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Combat / damage
+  // -------------------------------------------------------------------------
+  function rayBox2D(o, d, b, h) {
+    let tmin = 0, tmax = Infinity;
+    if (Math.abs(d.x) < 1e-6) { if (o.x < b.minX || o.x > b.maxX) return null; }
+    else {
+      let t1 = (b.minX - o.x) / d.x, t2 = (b.maxX - o.x) / d.x;
+      if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    }
+    if (Math.abs(d.z) < 1e-6) { if (o.z < b.minZ || o.z > b.maxZ) return null; }
+    else {
+      let t1 = (b.minZ - o.z) / d.z, t2 = (b.maxZ - o.z) / d.z;
+      if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    }
+    if (tmax < tmin || tmax < 0) return null;
+    const y = o.y + d.y * tmin;
+    if (y > h || y < -1.5) return null;
+    return tmin;
+  }
+
+  function showHitMarker() {
+    el.hitMarker.classList.remove('show');
+    void el.hitMarker.offsetWidth;
+    el.hitMarker.classList.add('show');
+  }
+
+  function explodeAt(pos) {
+    audio.crash(1);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffa63a, transparent: true, opacity: 0.95, depthWrite: false });
+    const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 1), mat);
+    mesh.position.set(pos.x, pos.y + 1.0, pos.z);
+    scene.add(mesh);
+    const light = new THREE.PointLight(0xff9a3c, 80, 28, 2);
+    light.position.copy(mesh.position);
+    scene.add(light);
+    transients.push({ mesh, light, mat, life: 0.55, max: 0.55 });
+    const d = Math.hypot(pos.x - player.pos.x, pos.z - player.pos.z);
+    if (d < 25) S.shake = Math.max(S.shake, 0.6 * (1 - d / 25));
+  }
+
+  function updateTransients(dt) {
+    for (let i = transients.length - 1; i >= 0; i--) {
+      const t = transients[i];
+      t.life -= dt;
+      const k = Math.max(0, t.life / t.max);
+      t.mesh.scale.setScalar(1 + (1 - k) * 3.0);
+      t.mat.opacity = k * 0.95;
+      t.light.intensity = 80 * k;
+      if (t.life <= 0) { scene.remove(t.mesh, t.light); t.mesh.geometry.dispose(); t.mat.dispose(); transients.splice(i, 1); }
+    }
+  }
+
+  function destroyVehicle(v) {
+    if (!v || v._destroyed) return;
+    v._destroyed = true; v.health = 0;
+    explodeAt(v.pos);
+    if (v === currentVehicle) {
+      currentVehicle = null;
+      player.inVehicle = false;
+      wasted();
+      return;
+    }
+    const ci = copUnits.findIndex((c) => c.vehicle === v);
+    if (ci >= 0) {
+      copUnits.splice(ci, 1);
+      scene.remove(v.root);
+      addWanted(1);
+      toast('LCPD', 'Unit disabled — more units inbound.', 2600);
+      return;
+    }
+    const ti = traffic.indexOf(v); if (ti >= 0) traffic.splice(ti, 1);
+    const pi = parked.indexOf(v); if (pi >= 0) parked.splice(pi, 1);
+    scene.remove(v.root);
+  }
+
+  function damageVehicle(v, dmg) {
+    if (!v || v._destroyed) return;
+    v.health -= dmg;
+    if (v.health <= 0) destroyVehicle(v);
+  }
+
+  function damageVehicleByBullet(v, dmg) {
+    if (!v || v._destroyed || v === currentVehicle) return;
+    v.health -= dmg;
+    if (v.ai) v.stunned = Math.max(v.stunned, 1.8);
+    if (v.isPolice && S.wanted === 0) addWanted(1);
+    audio.noise(0.05, 0.12, 2400, 'bandpass', 0.8);
+    if (v.health <= 0) destroyVehicle(v);
+  }
+
+  function damagePlayer(amount) {
+    if (S.dead || S.overlayOpen) return;
+    let dmg = amount;
+    if (player.armor > 0) {
+      const absorbed = Math.min(player.armor, dmg * 0.6);
+      player.armor -= absorbed; dmg -= absorbed;
+    }
+    player.health -= dmg;
+    S.flash = Math.min(1, S.flash + 0.28 + dmg / 40);
+    audio.hit();
+    S.shake = Math.max(S.shake, 0.1);
+    if (player.health <= 0) { player.health = 0; wasted(); }
+  }
+
+  function wasted() {
+    if (S.dead) return;
+    S.dead = true; S.deaths++; S.deathTimer = 2.9;
+    player.inVehicle = false;
+    audio.death(); audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
+    if (currentVehicle) {
+      const v = currentVehicle;
+      v.isPlayer = false; v._destroyed = true; v.health = 0;
+      scene.remove(v.root);
+      currentVehicle = null;
+    }
+    player.human.root.visible = false;
+    clearInputs();
+    if (mission.active) {
+      cleanupMission(missions[S.missionIndex]);
+      mission.active = false;
+      S.pendingNext = true; S.nextMissionIndex = S.missionIndex; S.missionCooldown = 3.4;
+    }
+    el.wastedOverlay.classList.remove('hidden');
+    document.body.classList.remove('playing');
+  }
+
+  function respawn() {
+    el.wastedOverlay.classList.add('hidden');
+    document.body.classList.add('playing');
+    S.dead = false; S.deathTimer = 0; S.flash = 0;
+    player.health = 100; player.armor = 0; player.ammo = MAG_SIZE; player.reserve = Math.max(player.reserve, 48);
+    player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
+    player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
+    player.human.dead = false; player.human.root.visible = true;
+    cameraYaw = player.heading; cameraPitch = 0.07;
+    S.wanted = 0; S.evading = false; S.wantedEvade = 0; S.wantedCooldown = 0;
+    clearCops();
+    S.reloading = false;
+  }
+
+  function startReload() {
+    if (currentVehicle || S.dead || S.reloading || S.overlayOpen) return;
+    if (player.ammo >= MAG_SIZE || player.reserve <= 0) return;
+    S.reloading = true; S.reloadTimer = 1.15;
+    audio.reload();
+  }
+
+  function finishReload() {
+    const need = MAG_SIZE - player.ammo;
+    const take = Math.min(need, player.reserve);
+    player.ammo += take; player.reserve -= take;
+    S.reloading = false;
+  }
+
+  function fireWeapon() {
+    if (S.dead || currentVehicle || S.reloading || S.shootTimer > 0 || S.overlayOpen) return;
+    if (player.ammo <= 0) { audio.dryFire(); S.shootTimer = 0.3; startReload(); return; }
+    player.ammo--; S.shots++; S.shootTimer = 0.165; S.recoil = 1; S.lastShotAt = time;
+    S.shake = Math.max(S.shake, 0.05);
+    audio.gunshot();
+    panicPeds(player.pos.x, player.pos.z, 20);
+    scene.updateMatrixWorld(true);
+    camera.getWorldPosition(_camOrigin);
+    camera.getWorldDirection(_camDir);
+    _ray.set(_camOrigin, _camDir); _ray.near = 0.2; _ray.far = 120;
+    const targets = [];
+    for (const e of enemies) if (!e.dead) targets.push(e.human.hitMesh);
+    for (const p of peds) if (!p.dead) targets.push(p.human.hitMesh);
+    for (const v of allVehicles()) if (v !== currentVehicle) targets.push(v.root);
+    const cand = targets.filter((o) => {
+      o.getWorldPosition(_tmpA);
+      const dist = _tmpA.distanceTo(_camOrigin);
+      if (dist > 95) return false;
+      if (dist < 16) return true;
+      const dot = ((_tmpA.x - _camOrigin.x) * _camDir.x + (_tmpA.y - _camOrigin.y) * _camDir.y + (_tmpA.z - _camOrigin.z) * _camDir.z) / dist;
+      return dot > 0.9;
+    });
+    let blockDist = Infinity;
+    for (const b of world.colliders) {
+      if (b.label !== 'building') continue;
+      const t = rayBox2D(_camOrigin, _camDir, b, 16);
+      if (t !== null && t > 0.2 && t < blockDist) blockDist = t;
+    }
+    const hits = _ray.intersectObjects(cand, true);
+    let hit = null;
+    for (const h of hits) { if (h.distance < blockDist) { hit = h; break; } }
+    const muzzle = getMuzzleWorld(player.human, _muzzle);
+    if (hit) _tmpE.copy(hit.point);
+    else if (blockDist < Infinity) _tmpE.copy(_camOrigin).addScaledVector(_camDir, blockDist);
+    else _tmpE.copy(_camOrigin).addScaledVector(_camDir, 55);
+    spawnTracer(muzzle, _tmpE, 0xffe4a8, 0.075);
+    if (hit) {
+      let obj = hit.object, ent = null;
+      while (obj) {
+        if (obj.userData && obj.userData.entity) { ent = obj.userData.entity; break; }
+        obj = obj.parent;
+      }
+      if (ent) {
+        if (ent.kind === 'ped') { damagePed(ent, 45 + Math.random() * 20); showHitMarker(); }
+        else if (ent.human) { damageEnemy(ent, 42 + Math.random() * 22); showHitMarker(); }
+        else { damageVehicleByBullet(ent, 11 + Math.random() * 7); showHitMarker(); }
+      }
+    }
+  }
+
+  function enemyFire(e, dist) {
+    e.recoil = 1;
+    const muzzle = getMuzzleWorld(e.human, _tmpB);
+    const tgt = currentVehicle ? _tmpC.copy(currentVehicle.pos).setY(currentVehicle.pos.y + 0.8) : _tmpC.copy(player.pos).setY(player.pos.y + 1.25);
+    let hitChance = clamp(0.62 - dist * 0.009, 0.18, 0.58);
+    if (!currentVehicle) {
+      if (player.sprinting) hitChance *= 0.72;
+      if (!player.grounded) hitChance *= 0.7;
+    }
+    const hit = Math.random() < hitChance;
+    _tmpD.copy(tgt);
+    if (!hit) {
+      _tmpD.x += (Math.random() - 0.5) * 2.6;
+      _tmpD.y += (Math.random() - 0.3) * 1.5;
+      _tmpD.z += (Math.random() - 0.5) * 2.6;
+    }
+    spawnTracer(muzzle, _tmpD, 0xffc070, 0.07);
+    audio.noise(0.13, clamp(0.24 - dist * 0.004, 0.06, 0.22), 1500, 'bandpass', 0.8);
+    if (hit) {
+      if (currentVehicle) { damageVehicle(currentVehicle, 5 + Math.random() * 4); damagePlayer(1.4 + Math.random()); }
+      else damagePlayer(6 + Math.random() * 4);
+    }
+  }
+
+  function updateEnemies(dt) {
+    for (const e of enemies.slice()) {
+      if (!enemies.includes(e)) continue;
+      if (e.dead) {
+        animateHumanoid(e.human, { speed: 0, dt, time });
+        e.deadTime += dt;
+        if (e.removeAfter && e.deadTime > e.removeAfter) removeEnemy(e);
+        continue;
+      }
+      if (e.kind === 'officer' && (S.wanted <= 0 || S.overlayOpen)) {
+        e.aggro = false; e.leaveTimer += dt;
+        if (e.leaveTimer > 6) { removeEnemy(e); continue; }
+      }
+      const tgt = currentVehicle ? currentVehicle.pos : player.pos;
+      const dx = tgt.x - e.pos.x, dz = tgt.z - e.pos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      if (S.dead) e.aggro = false;
+      if (!e.aggro && e.kind === 'enemy' && !S.dead && dist < 24) e.aggro = true;
+      let moveSpeed = 0;
+      if (e.aggro) {
+        const face = Math.atan2(dx, -dz);
+        e.heading = lerpAngle(e.heading, face, Math.min(1, dt * 8));
+        e.strafeTimer -= dt;
+        if (e.strafeTimer <= 0) { e.strafeTimer = 1.4 + Math.random() * 1.8; e.strafeDir = Math.random() < 0.5 ? -1 : 1; }
+        const nx = dx / dist, nz = dz / dist;
+        let radial = 0;
+        if (dist > e.preferred + 2) radial = 1; else if (dist < e.preferred - 4) radial = -0.7;
+        const strafe = dist < 30 && dist > 5 ? e.strafeDir * 0.55 : 0;
+        let mvx = nx * radial + (-nz) * strafe;
+        let mvz = nz * radial + nx * strafe;
+        const ml = Math.hypot(mvx, mvz);
+        if (ml > 0.01) {
+          mvx /= ml; mvz /= ml;
+          moveSpeed = (radial !== 0 || strafe !== 0) ? e.speed : 0;
+          e.pos.x += mvx * moveSpeed * dt; e.pos.z += mvz * moveSpeed * dt;
+          world.constrainToWalkable(e.pos, 0.4);
+          world.resolveColliders(e.pos, 0.4);
+          e.pos.y = world.groundHeightAt(e.pos.x, e.pos.z);
+        }
+        e.cooldown -= dt;
+        if (e.cooldown <= 0 && dist < 36) {
+          e.cooldown = 0.95 + Math.random() * 0.75;
+          enemyFire(e, dist);
+        }
+      }
+      e.human.root.position.copy(e.pos);
+      e.human.root.rotation.y = -e.heading;
+      animateHumanoid(e.human, { speed: moveSpeed, running: false, aiming: e.aggro, grounded: true, dt, time, recoil: e.recoil });
+      e.recoil = Math.max(0, e.recoil - dt * 10);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Missions
+  // -------------------------------------------------------------------------
+  function lotTarget() {
+    let best = null, bestD = Infinity;
+    for (const e of enemies) {
+      if (e.dead || e.mission !== 2) continue;
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best ? { x: best.pos.x, z: best.pos.z } : { x: LOT.x, z: LOT.z };
+  }
+
+  const missions = [
+    {
+      title: 'Fresh Off the Boat', reward: 100,
+      outro: 'There you are. Keep your head up in this city — and take this for the ferry fare.',
+      start() {
+        toast('LITTLE VINNY', 'Fresh off the boat, huh? Come find me by the bench on the boardwalk.', 5200);
+      },
+      target() { return { x: -36, z: -50.3 }; },
+      objective() { return 'Meet Little Vinny at the bench by the water'; },
+      update() {
+        const d = Math.hypot(player.pos.x + 36, player.pos.z + 50.3);
+        if (d < 2.4) completeMission();
+      },
+    },
+    {
+      title: 'Cab Fare', reward: 250,
+      outro: "Perfect. The garage pays top dollar for this cab. Stick around — I've got another job.",
+      start() {
+        if (!taxi || taxi.health <= 0 || taxi._destroyed) spawnTaxi();
+        toast('LITTLE VINNY', 'I need a cab delivered to the auto garage in Easton. Take the yellow Liberty Cab parked on the boardwalk.', 5600);
+      },
+      target() {
+        if (mission.state.phase === 0 || currentVehicle !== taxi) {
+          return { x: taxi.pos.x, z: taxi.pos.z, type: 'vehicle' };
+        }
+        return { x: GARAGE.x, z: GARAGE.z };
+      },
+      objective() {
+        if (mission.state.phase === 0) return 'Steal the yellow Liberty Cab on the boardwalk';
+        if (currentVehicle !== taxi) return 'Get back into the Liberty Cab';
+        return 'Drive the cab to the auto garage in Easton';
+      },
+      update() {
+        if (taxi.health <= 0 || taxi._destroyed) { failMission('The cab was wrecked.'); return; }
+        if (mission.state.phase === 0) {
+          if (currentVehicle === taxi) {
+            mission.state.phase = 1;
+            audio.blip();
+            toast('LITTLE VINNY', "That's the one. Garage is on the north side of Easton — follow the marker.", 4400);
+          }
+          return;
+        }
+        if (currentVehicle === taxi) {
+          const d = Math.hypot(taxi.pos.x - GARAGE.x, taxi.pos.z - GARAGE.z);
+          if (d < 6.5) completeMission();
+        }
+      },
+      cleanup() {},
+    },
+    {
+      title: 'Dock Trouble', reward: 500,
+      outro: "Lot's clear. The Bohan boys won't be leaning on us again.",
+      start() {
+        mission.state.enemies = [];
+        const spots = [[38.6, -11.6], [39.6, -14.2], [43.6, -16.8], [43.4, -12.6], [40.4, -18.6]];
+        for (const [x, z] of spots) {
+          const e = spawnEnemy({ x, z, kind: 'enemy', health: 45, aggro: false, preferred: 10 + Math.random() * 4, missionId: 2, removeAfter: 7 });
+          mission.state.enemies.push(e);
+        }
+        toast('LITTLE VINNY', 'The Bohan boys are leaning on our lot by the docks. Clear them out — and watch yourself.', 5200);
+      },
+      target() { return lotTarget(); },
+      objective() {
+        const alive = mission.state.enemies ? mission.state.enemies.filter((e) => !e.dead).length : 0;
+        return alive > 0 ? `Take out the Bohan crew at the loading lot (${alive} left)` : 'Loading lot secured';
+      },
+      update() {
+        if (!mission.state.enemies) return;
+        const alive = mission.state.enemies.filter((e) => !e.dead).length;
+        if (alive === 0) completeMission();
+      },
+      cleanup() {},
+    },
+    {
+      title: 'The Big Score', reward: 1000,
+      outro: "That's the last of it. The waterfront is yours, my friend. Enjoy the evening.",
+      start() {
+        mission.state.phase = 0;
+        toast('LITTLE VINNY', 'The cash is stashed at the loading lot. Grab it, lose the heat, and meet me back on the boardwalk. Take the Banshee if you need wheels.', 5800);
+      },
+      target() {
+        if (mission.state.phase === 0) return { x: LOT.x, z: LOT.z };
+        return { x: BOARDWALK_MEET.x, z: BOARDWALK_MEET.z };
+      },
+      objective() {
+        if (mission.state.phase === 0) return 'Collect the cash at the loading lot';
+        if (S.wanted > 0) return 'Lose the LCPD before heading to the boardwalk';
+        return 'Meet Little Vinny on the boardwalk';
+      },
+      update() {
+        if (mission.state.phase === 0) {
+          const d = Math.hypot(player.pos.x - LOT.x, player.pos.z - LOT.z);
+          if (d < 3.6) {
+            mission.state.phase = 1;
+            addWanted(3);
+            S.copSpawnTimer = 0;
+            spawnCop();
+            audio.blip();
+            toast('LCPD DISPATCH', 'All units — armed robbery in progress at the docks!', 4200);
+          }
+          return;
+        }
+        if (S.wanted <= 0) {
+          const d = Math.hypot(player.pos.x - BOARDWALK_MEET.x, player.pos.z - BOARDWALK_MEET.z);
+          if (d < 3.2) completeMission();
+        }
+      },
+      cleanup() { clearCops(); },
+    },
+  ];
+
+  function startMission(i) {
+    const m = missions[i];
+    S.missionIndex = i;
+    mission.active = true; mission.state = {}; mission.t = 0;
+    audio.blip();
+    showBanner('NEW JOB', m.title, `MISSION ${i + 1} OF ${missions.length}`, 1900);
+    m.start();
+  }
+
+  function cleanupMission(m) {
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].mission === S.missionIndex) { scene.remove(enemies[i].human.root); enemies.splice(i, 1); }
+    }
+    if (m && m.cleanup) m.cleanup();
+  }
+
+  function completeMission() {
+    if (!mission.active) return;
+    const m = missions[S.missionIndex];
+    cleanupMission(m);
+    mission.active = false;
+    S.money += m.reward; S.missionsDone++;
+    player.reserve = Math.min(MAX_RESERVE, player.reserve + 24);
+    audio.missionComplete();
+    showBanner('MISSION PASSED', m.title, `+$${m.reward}`, 2900);
+    toast('LITTLE VINNY', m.outro, 4600);
+    S.pendingNext = true; S.nextMissionIndex = S.missionIndex + 1; S.missionCooldown = 4.4;
+  }
+
+  function failMission(reason) {
+    if (!mission.active) return;
+    const m = missions[S.missionIndex];
+    cleanupMission(m);
+    mission.active = false;
+    audio.missionFailed();
+    showBanner('MISSION FAILED', m.title, reason || 'Try again', 2800);
+    S.pendingNext = true; S.nextMissionIndex = S.missionIndex; S.missionCooldown = 3.4;
+  }
+
+  function finishStory() {
+    S.storyComplete = true; S.overlayOpen = true;
+    clearCops();
+    for (let i = enemies.length - 1; i >= 0; i--) { scene.remove(enemies[i].human.root); enemies.splice(i, 1); }
+    el.completeMoney.textContent = '$' + S.money.toLocaleString('en-US');
+    el.completeShots.textContent = String(S.shots);
+    el.completeDeaths.textContent = String(S.deaths);
+    el.completeOverlay.classList.remove('hidden');
+    document.body.classList.remove('playing');
+    clearInputs();
+    audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
+  }
+
+  function updateMissions(dt) {
+    if (mission.active) {
+      const m = missions[S.missionIndex];
+      mission.t += dt;
+      m.update(dt);
+    } else if (S.pendingNext) {
+      S.missionCooldown -= dt;
+      if (S.missionCooldown <= 0) {
+        S.pendingNext = false;
+        if (S.nextMissionIndex >= missions.length) finishStory();
+        else { S.missionIndex = S.nextMissionIndex; startMission(S.missionIndex); }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Banners / toasts
+  // -------------------------------------------------------------------------
+  let bannerTimer = null, bannerHideTimer = null;
+  function showBanner(kicker, title, sub, duration = 2600) {
+    el.bannerKicker.textContent = kicker;
+    el.bannerTitle.textContent = title;
+    el.bannerSub.textContent = sub || '';
+    el.bannerSub.style.display = sub ? '' : 'none';
+    el.missionBanner.classList.remove('hidden');
+    void el.missionBanner.offsetWidth;
+    el.missionBanner.classList.add('show');
+    clearTimeout(bannerTimer); clearTimeout(bannerHideTimer);
+    bannerTimer = setTimeout(() => {
+      el.missionBanner.classList.remove('show');
+      bannerHideTimer = setTimeout(() => el.missionBanner.classList.add('hidden'), 380);
+    }, duration);
+  }
+
+  function toast(speaker, text, duration = 3600) {
+    if (!el.toastContainer) return;
+    const div = document.createElement('div');
+    div.className = 'toast';
+    const sp = document.createElement('div'); sp.className = 'toast-speaker'; sp.textContent = speaker;
+    const tx = document.createElement('div'); tx.className = 'toast-text'; tx.textContent = text;
+    div.append(sp, tx);
+    el.toastContainer.appendChild(div);
+    while (el.toastContainer.children.length > 3) el.toastContainer.removeChild(el.toastContainer.firstChild);
+    requestAnimationFrame(() => div.classList.add('show'));
+    setTimeout(() => { div.classList.remove('show'); setTimeout(() => div.remove(), 420); }, duration);
+  }
+
+  // -------------------------------------------------------------------------
+  // Player on foot
+  // -------------------------------------------------------------------------
+  function updatePlayer(dt) {
+    let mx = 0, mz = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+    mx += joy.x; mz += joy.y;
+    const mlen = Math.hypot(mx, mz);
+    if (mlen > 1) { mx /= mlen; mz /= mlen; }
+    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || Math.hypot(joy.x, joy.y) > 0.94;
+    player.sprinting = sprint && (Math.abs(mx) + Math.abs(mz) > 0.1);
+
+    const fwdX = Math.sin(cameraYaw), fwdZ = -Math.cos(cameraYaw);
+    const rightX = Math.cos(cameraYaw), rightZ = Math.sin(cameraYaw);
+    const moveX = fwdX * mz + rightX * mx;
+    const moveZ = fwdZ * mz + rightZ * mx;
+    const mag = Math.hypot(moveX, moveZ);
+    const moving = mag > 0.08;
+    const speed = player.sprinting ? 7.0 : 4.2;
+    if (moving) {
+      player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 12));
+      const sp = speed * Math.min(1, mag) * (S.reloading ? 0.82 : 1);
+      player.pos.x += (moveX / (mag || 1)) * sp * dt;
+      player.pos.z += (moveZ / (mag || 1)) * sp * dt;
+      world.constrainToWalkable(player.pos, 0.42);
+      world.resolveColliders(player.pos, 0.42);
+    }
+
+    const gy = world.groundHeightAt(player.pos.x, player.pos.z);
+    if (jumpQueued && player.grounded) { player.vy = 6.6; player.grounded = false; audio.footstep(true); }
+    jumpQueued = false;
+    if (!player.grounded) {
+      player.vy -= 19 * dt;
+      player.pos.y += player.vy * dt;
+      if (player.pos.y <= gy) { player.pos.y = gy; player.vy = 0; player.grounded = true; }
+    } else if (player.pos.y > gy + 0.45) {
+      player.grounded = false;
+    } else {
+      player.pos.y += (gy - player.pos.y) * Math.min(1, dt * 20);
+    }
+
+    if (moving && player.grounded) {
+      player.stepPhase += speed * Math.min(1, mag) * dt;
+      const stride = player.sprinting ? 2.7 : 2.1;
+      if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
+    }
+
+    S.shootTimer = Math.max(0, S.shootTimer - dt);
+    const mouseFire = lookPointer !== null && lookIsMouse && lookButton === 0 && lookMoved < 6;
+    const wantFire = keys.has('KeyF') || touchFire || mouseFire;
+    const aiming = aimHeld || wantFire || (time - S.lastShotAt < 0.9);
+    if (wantFire && S.shootTimer <= 0) fireWeapon();
+    if (S.reloading) { S.reloadTimer -= dt; if (S.reloadTimer <= 0) finishReload(); }
+
+    player.human.root.position.copy(player.pos);
+    player.human.root.rotation.y = -player.heading;
+    animateHumanoid(player.human, {
+      speed: moving ? speed * Math.min(1, mag) : 0, running: player.sprinting && moving, aiming,
+      grounded: player.grounded, vy: player.vy, dt, time, recoil: S.recoil,
+    });
+    S.recoil *= Math.max(0, 1 - dt * 12);
+    S.flash = Math.max(0, S.flash - dt * 1.8);
+    S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
+  }
+
+  // -------------------------------------------------------------------------
+  // Vehicles: enter / exit / drive
+  // -------------------------------------------------------------------------
+  function findNearestVehicle(maxDist) {
+    let best = null, bestD = maxDist * maxDist;
+    for (const v of allVehicles()) {
+      if (!v || v === currentVehicle || v._destroyed) continue;
+      const dx = v.pos.x - player.pos.x, dz = v.pos.z - player.pos.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    return best;
+  }
+
+  function enterVehicle(v) {
+    if (!v || v === currentVehicle || !canPlay()) return;
+    if (v.ai) {
+      const i = traffic.indexOf(v);
+      if (i >= 0) traffic.splice(i, 1);
+      v.ai = null; v.stunned = 0;
+    }
+    const ci = copUnits.findIndex((c) => c.vehicle === v);
+    const wasCop = ci >= 0;
+    if (wasCop) { copUnits.splice(ci, 1); v.sirenOn = false; v.isPolice = false; }
+    const pi = parked.indexOf(v);
+    if (pi >= 0) parked.splice(pi, 1);
+    v.isPlayer = true; v.parked = false;
+    currentVehicle = v;
+    player.inVehicle = true; player.human.root.visible = false;
+    player.pos.copy(v.pos); player.heading = v.heading;
+    cameraYaw = v.heading; cameraPitch = 0.25; vehicleCamHold = 0;
+    S.nearVehicle = null; S.reloading = false;
+    audio.uiClick();
+    if (wasCop) { addWanted(1); toast('LCPD', 'Police cruiser stolen! Units responding.', 2800); }
+  }
+
+  function exitVehicle() {
+    const v = currentVehicle;
+    if (!v) return;
+    if (Math.abs(v.speed) > 13) damagePlayer(8);
+    if (S.dead) return;
+    const h = v.heading;
+    const fx = Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = Math.sin(h);
+    const cands = [
+      { x: v.pos.x + rx * 2.3, z: v.pos.z + rz * 2.3 },
+      { x: v.pos.x - rx * 2.3, z: v.pos.z - rz * 2.3 },
+      { x: v.pos.x - fx * 3.1, z: v.pos.z - fz * 3.1 },
+      { x: v.pos.x + fx * 3.5, z: v.pos.z + fz * 3.5 },
+    ];
+    let chosen = null;
+    for (const c of cands) {
+      if (c.x < WORLD.LAND_MIN_X + 0.7 || c.x > WORLD.LAND_MAX_X - 0.7 || c.z > WORLD.LAND_MAX_Z - 0.7) continue;
+      const minZ = (c.x < 12 ? WORLD.LAND_MIN_Z_PROM : WORLD.LAND_MIN_Z) + 0.7;
+      if (c.z < minZ) continue;
+      if (world.isBlocked(c.x, c.z, 0.55)) continue;
+      chosen = c; break;
+    }
+    if (!chosen) chosen = { x: v.pos.x, z: v.pos.z };
+    v.isPlayer = false; v.parked = true; v.sirenOn = false;
+    if (!v._destroyed && v.health > 0) parked.push(v);
+    currentVehicle = null;
+    player.inVehicle = false; player.human.root.visible = true;
+    player.pos.set(chosen.x, world.groundHeightAt(chosen.x, chosen.z), chosen.z);
+    player.heading = h; player.vy = 0; player.grounded = true;
+    cameraYaw = h; cameraPitch = 0.07; vehicleCamHold = 0;
+    audio.uiClick();
+    audio.updateEngine(false, 0, 0);
+  }
+
+  function interact() {
+    if (!canPlay()) return;
+    if (currentVehicle) { exitVehicle(); return; }
+    const v = S.nearVehicle || findNearestVehicle(4.2);
+    if (v) enterVehicle(v);
+  }
+
+  function collideCurrentVehicle(dt) {
+    const v = currentVehicle;
+    if (!v) return;
+    const others = allVehicles().filter((o) => o !== v && !o._destroyed);
+    const sp = Math.abs(v.speed);
+    for (const o of others) {
+      if (!currentVehicle) break;
+      if (o._destroyed) continue;
+      const dx = o.pos.x - v.pos.x, dz = o.pos.z - v.pos.z;
+      const minD = (v.radius + o.radius) * 0.92;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > minD * minD || d2 < 1e-5) continue;
+      const d = Math.sqrt(d2);
+      const nx = dx / d, nz = dz / d;
+      const overlap = minD - d;
+      v.pos.x -= nx * overlap * 0.5; v.pos.z -= nz * overlap * 0.5;
+      o.pos.x += nx * overlap * 0.5; o.pos.z += nz * overlap * 0.5;
+      const ovx = o.vel ? o.vel.x : 0, ovz = o.vel ? o.vel.z : 0;
+      const rel = (v.vel.x - ovx) * nx + (v.vel.z - ovz) * nz;
+      if (rel > 0) {
+        v.vel.x -= nx * rel * 0.8; v.vel.z -= nz * rel * 0.8;
+        if (o.vel) { o.vel.x += nx * rel * 0.6; o.vel.z += nz * rel * 0.6; }
+      }
+      if (o.ai) o.stunned = Math.max(o.stunned, 1.2);
+      v.root.position.copy(v.pos);
+      o.root.position.copy(o.pos);
+      if (S.crashCooldown <= 0 && sp > 3) {
+        const k = clamp(sp / 24, 0.15, 1);
+        audio.crash(k);
+        S.crashCooldown = 0.4;
+        S.shake = Math.max(S.shake, k * 0.3);
+        v.health -= k * 9;
+        o.health -= o.isPolice ? k * 22 : k * 15;
+        if (o.health <= 0) destroyVehicle(o);
+      }
+    }
+    if (!currentVehicle) return;
+    if (v.health <= 0) destroyVehicle(v);
+  }
+
+  function vehicleHitsHumans() {
+    const v = currentVehicle;
+    if (!v || Math.abs(v.speed) < 3.5) return;
+    for (const e of enemies.slice()) {
+      if (e.dead) continue;
+      const dx = e.pos.x - v.pos.x, dz = e.pos.z - v.pos.z;
+      if (dx * dx + dz * dz < 1.6 * 1.6) { killEnemy(e); S.shake = Math.max(S.shake, 0.15); }
+    }
+    for (const p of peds) {
+      if (p.dead) continue;
+      const dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z;
+      if (dx * dx + dz * dz < 1.5 * 1.5) { damagePed(p, 999); S.shake = Math.max(S.shake, 0.12); }
+    }
+  }
+
+  function updateCurrentVehicle(dt) {
+    S.crashCooldown = Math.max(0, S.crashCooldown - dt);
+    S.flash = Math.max(0, S.flash - dt * 1.8);
+    if (!currentVehicle) return;
+    const v = currentVehicle;
+    let throttle = 0, steer = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
+    throttle = clamp(throttle + joy.y, -1, 1);
+    steer = clamp(steer + joy.x, -1, 1);
+    const handbrake = keys.has('Space') || touchJump;
+    S.throttleSmoothed += (throttle - S.throttleSmoothed) * Math.min(1, dt * 8);
+    stepVehicle(v, dt, { throttle, steer, handbrake }, world);
+    if (v.impact > 0.32 && S.crashCooldown <= 0) {
+      S.crashCooldown = 0.38;
+      const k = clamp(v.impact, 0, 1);
+      audio.crash(k);
+      S.shake = Math.max(S.shake, k * 0.35);
+      v.health -= k * 18;
+    }
+    if (v.health <= 0) { destroyVehicle(v); return; }
+    collideCurrentVehicle(dt);
+    if (!currentVehicle) return;
+    vehicleHitsHumans();
+    if (currentVehicle && currentVehicle.health <= 0) destroyVehicle(currentVehicle);
+  }
+
+  // -------------------------------------------------------------------------
+  // Ambient simulation: traffic, peds, beacon
+  // -------------------------------------------------------------------------
+  function updateTraffic(dt) {
+    S.trafficHitCooldown = Math.max(0, S.trafficHitCooldown - dt);
+    for (const v of traffic.slice()) {
+      if (!traffic.includes(v) || !v.ai || v._destroyed) continue;
+      const ai = v.ai;
+      let target = ai.baseSpeed;
+      const fx = Math.sin(v.heading), fz = -Math.cos(v.heading);
+      const checkBlock = (bx, bz) => {
+        const dx = bx - v.pos.x, dz = bz - v.pos.z;
+        const along = dx * fx + dz * fz;
+        const lat = Math.abs(dx * -fz + dz * fx);
+        return along > 0.6 && along < 7.8 && lat < 2.05;
+      };
+      let blocked = false;
+      if (currentVehicle && checkBlock(currentVehicle.pos.x, currentVehicle.pos.z)) blocked = true;
+      if (!currentVehicle && !S.dead && checkBlock(player.pos.x, player.pos.z)) blocked = true;
+      if (!blocked) for (const o of traffic) { if (o !== v && checkBlock(o.pos.x, o.pos.z)) { blocked = true; break; } }
+      if (!blocked) for (const c of copUnits) { if (c.vehicle && checkBlock(c.vehicle.pos.x, c.vehicle.pos.z)) { blocked = true; break; } }
+      if (blocked) target = 0;
+      ai.speed += (target - ai.speed) * Math.min(1, dt * 3.2);
+      stepTrafficVehicle(v, dt, world);
+      if (!currentVehicle && !S.dead && Math.abs(v.speed) > 3.5) {
+        const dx = player.pos.x - v.pos.x, dz = player.pos.z - v.pos.z;
+        if (dx * dx + dz * dz < 1.55 * 1.55 && S.trafficHitCooldown <= 0) {
+          S.trafficHitCooldown = 1.2;
+          damagePlayer(11 + Math.abs(v.speed) * 0.6);
+          if (S.dead) break;
+          const l = Math.hypot(dx, dz) || 1;
+          player.pos.x += dx / l * 1.5; player.pos.z += dz / l * 1.5;
+        }
+      }
+    }
+    // keep the streets populated if the player steals traffic
+    S.trafficRespawn -= dt;
+    if (S.trafficRespawn <= 0 && traffic.length < TRAFFIC_COUNT) {
+      S.trafficRespawn = 5;
+      const types = ['sedan', 'taxi', 'suv', 'sports'];
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const t = 0.03 + Math.random() * 0.94;
+        const s = world.sampleTrafficAt(t);
+        const d = Math.hypot(s.x - player.pos.x, s.z - player.pos.z);
+        if (d < 70) continue;
+        let clear = true;
+        for (const o of traffic) if (Math.hypot(o.pos.x - s.x, o.pos.z - s.z) < 14) { clear = false; break; }
+        if (!clear) continue;
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        spawnTraffic(t, dir, types[Math.floor(Math.random() * types.length)]);
+        break;
+      }
+    }
+  }
+
+  function updateBeacon() {
+    if (mission.active) {
+      const t = missions[S.missionIndex].target();
+      if (t) {
+        marker.visible = true;
+        marker.position.set(t.x, world.groundHeightAt(t.x, t.z) + 0.03, t.z);
+        markerRing.rotation.z = time * 0.7;
+        markerRing2.scale.setScalar(1 + Math.sin(time * 3.2) * 0.07);
+        markerBeamMat.opacity = 0.1 + 0.08 * (0.5 + 0.5 * Math.sin(time * 3));
+        return;
+      }
+    }
+    marker.visible = false;
+  }
+
+  function updateAmbient(dt) {
+    updateTraffic(dt);
+    updatePeds(dt);
+    updateBeacon();
+  }
+
+  // -------------------------------------------------------------------------
+  // Camera
+  // -------------------------------------------------------------------------
+  function updateCamera(dt) {
+    if (currentVehicle) {
+      if (vehicleCamHold > 0) vehicleCamHold -= dt;
+      else cameraYaw = lerpAngle(cameraYaw, currentVehicle.heading, Math.min(1, dt * 3.0));
+      cameraPitch += (0.25 - cameraPitch) * Math.min(1, dt * 1.6);
+    }
+    const inV = !!currentVehicle;
+    cameraPitch = clamp(cameraPitch, -0.32, 0.82);
+    const cp = Math.cos(cameraPitch), sp = Math.sin(cameraPitch);
+    const vx = Math.sin(cameraYaw) * cp, vy = -sp, vz = -Math.cos(cameraYaw) * cp;
+    const rx = Math.cos(cameraYaw), rz = Math.sin(cameraYaw);
+    if (inV) {
+      _camTarget.copy(currentVehicle.pos); _camTarget.y += 1.35;
+    } else {
+      _camTarget.copy(player.pos); _camTarget.y += 1.55;
+      _camTarget.x += rx * 0.72; _camTarget.z += rz * 0.72;
+    }
+    const dist = inV ? 8.6 : 4.7;
+    let d = dist;
+    for (let k = 0.2; k <= 1.0001; k += 0.1) {
+      const px = _camTarget.x - vx * dist * k, pz = _camTarget.z - vz * dist * k;
+      if (world.isBlocked(px, pz, 0.3)) { d = Math.max(1.3, dist * (k - 0.1)); break; }
+    }
+    const px = _camTarget.x - vx * d;
+    let py = _camTarget.y - vy * d;
+    const pz = _camTarget.z - vz * d;
+    const gy = world.groundHeightAt(px, pz);
+    if (py < gy + 0.45) py = gy + 0.45;
+    S.shake *= Math.max(0, 1 - dt * 7);
+    if (S.shake < 0.001) S.shake = 0;
+    const sh = S.shake;
+    camera.position.set(px + (Math.random() - 0.5) * sh, py + (Math.random() - 0.5) * sh, pz + (Math.random() - 0.5) * sh);
+    _tmpA.set(_camTarget.x + vx * 20, _camTarget.y + vy * 20, _camTarget.z + vz * 20);
+    camera.lookAt(_tmpA);
+    const targetFov = 60 + (inV ? clamp(Math.abs(currentVehicle.speed) / currentVehicle.spec.maxSpeed, 0, 1) * 7 : 0);
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 4);
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  function updateIdleCamera() {
+    camera.position.set(-4 + Math.sin(time * 0.06) * 5, 4.9 + Math.sin(time * 0.11) * 0.25, -7 + Math.cos(time * 0.06) * 2.6);
+    camera.lookAt(-24, 2.8, -66);
+  }
+
+  function updateOrbitCamera() {
+    const a = time * 0.12;
+    camera.position.set(player.pos.x + Math.sin(a) * 9, player.pos.y + 4.6, player.pos.z + Math.cos(a) * 9);
+    camera.lookAt(player.pos.x, player.pos.y + 1.2, player.pos.z);
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD
+  // -------------------------------------------------------------------------
+  const hudCache = {
+    money: -1, ammo: -1, reserve: -1, wanted: -1, evading: null, inV: null, speed: -1, hp: -1,
+    carName: '', kicker: '', title: '', objective: '', dist: '', district: '', clock: '', prompt: '', flash: -1,
+  };
+
+  function districtAt(x, z) {
+    if (z < -50) return 'Northwood Bridge';
+    if (x < 10) return 'Castle Gardens';
+    if (x < 70) return z < 80 ? 'Easton' : 'Steinway';
+    if (x < 130) return z < 80 ? 'The Triangle' : 'Midpark';
+    if (x < 185) return z < 80 ? 'Star Junction' : 'Midpark';
+    return z < 80 ? 'Presidents City' : 'Steinway';
+  }
+
+  function updateHud() {
+    if (S.money !== hudCache.money) {
+      el.money.textContent = '$' + S.money.toLocaleString('en-US');
+      hudCache.money = S.money;
+    }
+    if (player.ammo !== hudCache.ammo || player.reserve !== hudCache.reserve) {
+      el.ammo.innerHTML = `${player.ammo} <small>/ ${player.reserve}</small>`;
+      hudCache.ammo = player.ammo; hudCache.reserve = player.reserve;
+    }
+    if (S.wanted !== hudCache.wanted || S.evading !== hudCache.evading) {
+      el.stars.forEach((s, i) => {
+        s.classList.toggle('active', i < S.wanted);
+        s.classList.toggle('evading', i < S.wanted && !!S.evading);
+      });
+      el.wantedLabel.textContent = S.wanted <= 0 ? '' : (S.evading ? 'EVADING' : 'WANTED');
+      hudCache.wanted = S.wanted; hudCache.evading = S.evading;
+    }
+    const inV = !!currentVehicle;
+    if (inV !== hudCache.inV) {
+      el.vehicleHud.classList.toggle('hidden', !inV);
+      el.crosshair.classList.toggle('vehicle', inV);
+      el.btnJump.textContent = inV ? 'BRAKE' : 'JUMP';
+      el.btnFire.textContent = inV ? 'HORN' : 'FIRE';
+      el.btnEnter.textContent = inV ? 'EXIT' : 'ENTER';
+      hudCache.inV = inV;
+    }
+    if (inV) {
+      const v = currentVehicle;
+      const mph = Math.round(Math.abs(v.speed) * 2.237);
+      if (mph !== hudCache.speed) { el.speed.textContent = String(mph); hudCache.speed = mph; }
+      const hp = Math.round(clamp(v.health / v.maxHealth, 0, 1) * 100);
+      if (hp !== hudCache.hp) { el.carHealthFill.style.width = hp + '%'; hudCache.hp = hp; }
+      const nm = v.name || v.spec.name;
+      if (nm !== hudCache.carName) { el.carName.textContent = nm; hudCache.carName = nm; }
+    }
+    let kicker, title, objective, target = null;
+    if (mission.active) {
+      const m = missions[S.missionIndex];
+      kicker = `MISSION ${S.missionIndex + 1} / 4`;
+      title = m.title; objective = m.objective(); target = m.target();
+    } else if (S.storyComplete) {
+      kicker = 'FREE ROAM'; title = 'Castle Gardens';
+      objective = 'The waterfront is yours. Roam, drive, and cause trouble.';
+    } else if (S.dead) {
+      kicker = 'WASTED'; title = 'Liberty City'; objective = 'The city always collects its debts.';
+    } else {
+      kicker = 'STAND BY'; title = 'Liberty City';
+      objective = S.pendingNext ? 'Next job incoming…' : 'Enjoy the golden hour.';
+    }
+    if (kicker !== hudCache.kicker) { el.missionKicker.textContent = kicker; hudCache.kicker = kicker; }
+    if (title !== hudCache.title) { el.missionTitle.textContent = title; hudCache.title = title; }
+    if (objective !== hudCache.objective) { el.missionObjective.textContent = objective; hudCache.objective = objective; }
+    if (target) {
+      const dx = target.x - player.pos.x, dz = target.z - player.pos.z;
+      const txt = `${Math.max(0, Math.round(Math.hypot(dx, dz)))} m`;
+      if (txt !== hudCache.dist) { el.distanceText.textContent = txt; hudCache.dist = txt; }
+      el.missionDistance.classList.remove('hidden');
+      el.distanceArrow.style.transform = `rotate(${(Math.atan2(dx, -dz) - cameraYaw).toFixed(2)}rad)`;
+    } else {
+      el.missionDistance.classList.add('hidden'); hudCache.dist = '';
+    }
+    const district = districtAt(player.pos.x, player.pos.z);
+    if (district !== hudCache.district) { el.district.textContent = district; hudCache.district = district; }
+    const totalMin = (17 * 60 + 42 + Math.floor(time * 0.4)) % (24 * 60);
+    const clockTxt = `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+    if (clockTxt !== hudCache.clock) { el.clock.textContent = clockTxt; hudCache.clock = clockTxt; }
+    S.nearVehicle = null;
+    let prompt = '';
+    if (!inV && !S.dead && !S.overlayOpen) {
+      const nv = findNearestVehicle(4.2);
+      S.nearVehicle = nv;
+      if (nv) prompt = `Steal the ${nv.name || nv.spec.name}`;
+    }
+    if (prompt !== hudCache.prompt) {
+      if (prompt) el.interactText.textContent = prompt;
+      el.interactPrompt.classList.toggle('hidden', !prompt);
+      hudCache.prompt = prompt;
+    }
+    if (Math.abs(S.flash - hudCache.flash) > 0.01) {
+      el.damageFlash.style.opacity = clamp(S.flash, 0, 1).toFixed(2);
+      hudCache.flash = S.flash;
+    }
+  }
+
+  function minimapState() {
+    const blips = [];
+    if (mission.active) {
+      const t = missions[S.missionIndex].target();
+      if (t) blips.push({ x: t.x, z: t.z, type: t.type || 'mission' });
+    }
+    for (const c of copUnits) if (c.vehicle) blips.push({ x: c.vehicle.pos.x, z: c.vehicle.pos.z, type: 'police', phase: c.shootTimer || 0 });
+    for (const e of enemies) if (!e.dead && (e.aggro || e.kind === 'officer')) blips.push({ x: e.pos.x, z: e.pos.z, type: 'enemy' });
+    return {
+      player: { x: player.pos.x, z: player.pos.z, heading: currentVehicle ? currentVehicle.heading : player.heading },
+      cameraYaw, world, blips, time, health: player.health, armor: player.armor,
+      inVehicle: !!currentVehicle, vehicles: allVehicles(),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Flow: start / pause / death / roam
+  // -------------------------------------------------------------------------
+  function canPlay() {
+    return S.started && !S.paused && !S.dead && !S.overlayOpen;
+  }
+
+  function clearInputs() {
+    keys.clear();
+    joy.x = 0; joy.y = 0; joyId = null;
+    el.joystickKnob.style.transform = 'translate(0px, 0px)';
+    touchFire = false; touchJump = false; jumpQueued = false; aimHeld = false;
+    lookPointer = null; lookMoved = 0;
+    document.body.classList.remove('dragging');
+  }
+
+  function startGame() {
+    if (S.started) return;
+    S.started = true;
+    audio.init(); audio.uiClick(); audio.resume();
+    el.startScreen.classList.add('leaving');
+    setTimeout(() => el.startScreen.classList.add('hidden'), 750);
+    el.hud.classList.remove('hidden');
+    el.touchControls.classList.remove('hidden');
+    document.body.classList.add('playing');
+    camera.fov = 60; camera.updateProjectionMatrix();
+    cameraYaw = player.heading; cameraPitch = 0.07;
+    S.startDelay = 0.85; S.hintTimer = 16;
+    if (el.startBtn.blur) el.startBtn.blur();
+  }
+
+  function setPaused(p) {
+    if (!S.started || S.dead || S.overlayOpen) return;
+    S.paused = p;
+    el.pauseScreen.classList.toggle('hidden', !p);
+    document.body.classList.toggle('playing', !p);
+    if (p) {
+      clearInputs();
+      audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
+    } else {
+      audio.resume();
+    }
+  }
+
+  function togglePause() {
+    if (!S.started || S.dead || S.overlayOpen) return;
+    setPaused(!S.paused);
+  }
+
+  function toggleMute() {
+    S.muted = !S.muted;
+    audio.setMuted(S.muted);
+    toast('AUDIO', S.muted ? 'Sound muted' : 'Sound on', 1600);
+  }
+
+  function keepRoaming() {
+    if (!S.overlayOpen) return;
+    S.overlayOpen = false;
+    el.completeOverlay.classList.add('hidden');
+    document.body.classList.add('playing');
+    camera.fov = 60; camera.updateProjectionMatrix();
+    cameraYaw = currentVehicle ? currentVehicle.heading : player.heading;
+    cameraPitch = currentVehicle ? 0.25 : 0.07;
+    audio.resume(); audio.uiClick();
+  }
+
+  function updateDead(dt) {
+    S.deathTimer -= dt;
+    S.flash = Math.max(0, S.flash - dt * 1.8);
+    if (S.pendingNext) S.missionCooldown -= dt;
+    if (S.deathTimer <= 0) respawn();
+  }
+
+  function updatePlaying(dt) {
+    if (S.startDelay > 0) {
+      S.startDelay -= dt;
+      if (S.startDelay <= 0) { S.missionIndex = 0; startMission(0); }
+    }
+    if (S.hintTimer > 0) {
+      S.hintTimer -= dt;
+      if (S.hintTimer <= 0 && !S.hintFaded) { S.hintFaded = true; el.hintBar.classList.add('fade'); }
+    }
+    if (currentVehicle) updateCurrentVehicle(dt); else updatePlayer(dt);
+    if (S.dead) return;
+    updateCops(dt);
+    updateEnemies(dt);
+    if (S.dead) return;
+    updateWanted(dt);
+    updateMissions(dt);
+    updateAmbient(dt);
+    updateCamera(dt);
+  }
+
+  // -------------------------------------------------------------------------
+  // Input: keyboard / mouse / touch
+  // -------------------------------------------------------------------------
+  function updateJoy(e) {
+    const r = el.joystick.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const maxR = r.width * 0.36;
+    const len = Math.hypot(dx, dy);
+    if (len > maxR) { dx *= maxR / len; dy *= maxR / len; }
+    joy.x = dx / maxR; joy.y = -dy / maxR;
+    el.joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+  el.joystick.addEventListener('pointerdown', (e) => {
+    if (!canPlay()) return;
+    e.preventDefault(); e.stopPropagation();
+    joyId = e.pointerId;
+    try { el.joystick.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    updateJoy(e);
+  });
+  el.joystick.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== joyId) return;
+    e.preventDefault(); updateJoy(e);
+  });
+  const endJoy = (e) => {
+    if (e.pointerId !== joyId) return;
+    joyId = null; joy.x = 0; joy.y = 0;
+    el.joystickKnob.style.transform = 'translate(0px, 0px)';
+  };
+  el.joystick.addEventListener('pointerup', endJoy);
+  el.joystick.addEventListener('pointercancel', endJoy);
+
+  function bindHoldButton(btn, down, up) {
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (!canPlay()) return;
+      try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      down(e);
+    });
+    const end = (e) => { if (up) up(e); };
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', end);
+    btn.addEventListener('lostpointercapture', end);
+  }
+  bindHoldButton(el.btnFire, () => {
+    if (currentVehicle) audio.horn();
+    else touchFire = true;
+  }, () => { touchFire = false; });
+  bindHoldButton(el.btnJump, () => {
+    if (currentVehicle) touchJump = true;
+    else jumpQueued = true;
+  }, () => { touchJump = false; });
+  bindHoldButton(el.btnEnter, () => interact(), null);
+
+  window.addEventListener('keydown', (e) => {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (!S.started) {
+      if (e.code === 'Enter' && !e.repeat) startGame();
+      return;
+    }
+    keys.add(e.code);
+    if (e.repeat) return;
+    if (e.code === 'KeyE') interact();
+    else if (e.code === 'KeyR') startReload();
+    else if (e.code === 'KeyM') toggleMute();
+    else if (e.code === 'KeyH') { if (currentVehicle && canPlay()) audio.horn(); }
+    else if (e.code === 'Space') { if (!currentVehicle) jumpQueued = true; }
+    else if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
+  });
+  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('blur', () => { keys.clear(); aimHeld = false; lookMoved = 999; });
+
+  el.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.canvas.addEventListener('pointerdown', (e) => {
+    if (!canPlay()) return;
+    if (e.pointerType === 'mouse' && e.button === 2) { aimHeld = true; return; }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (lookPointer !== null) return;
+    lookPointer = e.pointerId; lookLastX = e.clientX; lookLastY = e.clientY;
+    lookMoved = 0; lookIsMouse = e.pointerType === 'mouse'; lookButton = e.button;
+    try { el.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    document.body.classList.add('dragging');
+  });
+  el.canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== lookPointer) return;
+    const dx = e.clientX - lookLastX, dy = e.clientY - lookLastY;
+    lookLastX = e.clientX; lookLastY = e.clientY;
+    lookMoved += Math.abs(dx) + Math.abs(dy);
+    cameraYaw += dx * 0.0042;
+    cameraPitch = clamp(cameraPitch + dy * 0.0032, -0.32, 0.82);
+    if (currentVehicle) vehicleCamHold = 1.4;
+  });
+  function endLook(e) {
+    if (e.pointerId !== lookPointer) return;
+    const wasClick = lookIsMouse && lookButton === 0 && lookMoved < 6 && e.type === 'pointerup';
+    lookPointer = null; lookMoved = 0;
+    document.body.classList.remove('dragging');
+    if (wasClick && canPlay() && !currentVehicle) { S.shootTimer = 0; fireWeapon(); }
+  }
+  el.canvas.addEventListener('pointerup', endLook);
+  el.canvas.addEventListener('pointercancel', endLook);
+  window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && e.button === 2) aimHeld = false; });
+
+  el.startBtn.addEventListener('click', startGame);
+  el.pauseBtn.addEventListener('click', togglePause);
+  el.resumeBtn.addEventListener('click', () => setPaused(false));
+  el.restartBtn.addEventListener('click', () => window.location.reload());
+  el.completeRestartBtn.addEventListener('click', () => window.location.reload());
+  el.roamBtn.addEventListener('click', keepRoaming);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && S.started && !S.overlayOpen && !S.dead) setPaused(true);
+  });
+
+  function onResize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    minimap.resize();
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 250));
+
+  // -------------------------------------------------------------------------
+  // Main loop
+  // -------------------------------------------------------------------------
+  camera.fov = 55;
+  camera.updateProjectionMatrix();
+  clock.start();
+
+  function frame() {
+    requestAnimationFrame(frame);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    if (!S.paused) {
+      time += dt;
+      if (!S.started) {
+        updateIdleCamera();
+        updateAmbient(dt);
+      } else if (S.overlayOpen) {
+        updateOrbitCamera();
+        updateAmbient(dt);
+      } else if (S.dead) {
+        updateDead(dt);
+        updateEnemies(dt);
+        updateCops(dt);
+        updateAmbient(dt);
+        updateCamera(dt);
+      } else {
+        updatePlaying(dt);
+      }
+      updateTransients(dt);
+      world.update(dt, time, camera, S.started ? player.pos : null);
+      audio.updateEngine(
+        !!currentVehicle && S.started && !S.dead && !S.overlayOpen && !S.paused,
+        currentVehicle ? Math.abs(currentVehicle.speed) / currentVehicle.spec.maxSpeed : 0,
+        S.throttleSmoothed,
+      );
+      audio.updateSiren(S.started && S.sirenActive && !S.dead && !S.overlayOpen, S.sirenProx);
+    }
+    updateTracers(dt);
+    if (S.started) { updateHud(); minimap.draw(minimapState()); }
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(frame);
+
+  // Debug / automation hooks (harmless in production)
+  window.__LC = {
+    S, player, world, missions, mission, camera,
+    get currentVehicle() { return currentVehicle; },
+    get taxi() { return taxi; },
+    get enemies() { return enemies; },
+    get peds() { return peds; },
+    get parked() { return parked; },
+    get traffic() { return traffic; },
+    get copUnits() { return copUnits; },
+    enterVehicle, exitVehicle, fireWeapon, addWanted, spawnCop, spawnEnemy, startMission,
+    completeMission, failMission, startGame, setPaused, togglePause,
+    setCamera(yaw, pitch) { cameraYaw = yaw; if (pitch !== undefined) cameraPitch = pitch; },
+    getCamera() { return { yaw: cameraYaw, pitch: cameraPitch }; },
+    teleport(x, z, heading) {
+      player.pos.set(x, world.groundHeightAt(x, z), z);
+      if (heading !== undefined) player.heading = heading;
+      if (currentVehicle) { currentVehicle.pos.set(x, world.groundHeightAt(x, z), z); if (heading !== undefined) currentVehicle.heading = heading; }
+    },
+  };
+}
