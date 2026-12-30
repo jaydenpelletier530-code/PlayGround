@@ -36,23 +36,32 @@ npm run build    # production bundle in dist/
 | `W A S D` / arrows | Move | Drive / steer |
 | Mouse drag | Look around | Look around |
 | `E` | Enter / exit vehicle | Exit vehicle |
+| `G` / `T` | Open hood / trunk (near a stopped car) | Open hood / trunk |
+| `Tab` / `Q` | Open old phone menu | Open old phone menu |
 | `F` / left click | Shoot (right-click aims) | Horn |
 | `Shift` | Sprint | — |
 | `Space` | Jump | Handbrake |
 | `R` | Reload | — |
 | `H` / `M` | Horn / mute | Horn / mute |
-| `Esc` / `P` | Pause | Pause |
+| `Esc` / `P` | Pause (or close / back in phone) | Pause |
 
-On phones and tablets, use the on-screen joystick and the `FIRE`, `JUMP`, and `ENTER` buttons.
+On phones and tablets, use the on-screen joystick and the `PHONE`, `FIRE`, `JUMP`, and `ENTER` buttons.
+
+### Old phone
+
+Press `Tab` (or `Q`, or the touch `PHONE` button) to bring up the retro Badger M2 candybar phone. Browse with the arrow keys / D-pad, select with `Enter` / `OK`, and dial with the keypad or number keys. It includes a phonebook with callable contacts, text messages from Little Vinny, a mission job log, a working keypad dialer, and sound settings.
 
 ### Features
 
 - Hand-built waterfront city: boardwalk, docks, skyline, suspension bridge, traffic, and pedestrians
+- Continuous, drivable suspension bridge with a smooth arched deck leading to the open Northwood waterfront district
 - Third-person character controller with gunplay, hit markers, and tracers
-- Drivable vehicles with arcade handling, vehicle health, and police cruisers
+- Detailed vehicles with animated doors on entry / exit, opening hoods with engine bays, trunks with cargo, and working lights
+- Retro GTA IV-style phone menu with phonebook, messages, mission log, dialer, and settings
+- Realistic animated water shader with swell, ripples, reflections, and sparkle
 - Four connected missions with banners, toasts, objective markers, and a story-complete screen
 - Wanted system with pursuing LCPD units, siren audio, and evasion countdown
-- Live minimap, money / ammo / health / speed HUD, and responsive mobile touch controls
-- Procedural Web Audio sound effects (gunfire, engine, siren, UI blips)
+- Live minimap (including the far shore), money / ammo / health / speed HUD, and responsive mobile touch controls
+- Procedural Web Audio sound effects (gunfire, engine, siren, doors, latches, DTMF keypad, UI blips)
 
 Fan-made tribute; not affiliated with Rockstar Games.

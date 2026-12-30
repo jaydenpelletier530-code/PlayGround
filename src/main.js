@@ -9,6 +9,7 @@ import { createWorld, WORLD } from './world.js';
 import { createHumanoid, animateHumanoid, createPed, createEnemy, getMuzzleWorld } from './character.js';
 import {
   createVehicle, stepVehicle, updateSirenVisual, spawnTrafficVehicle, stepTrafficVehicle,
+  setVehiclePart, setVehicleDoor, updateVehicleParts,
 } from './vehicles.js';
 import { GameAudio } from './audio.js';
 import { Minimap } from './minimap.js';
@@ -17,6 +18,7 @@ import { Minimap } from './minimap.js';
 // Helpers
 // ---------------------------------------------------------------------------
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
@@ -59,6 +61,7 @@ function boot() {
     vehicleHud: $('vehicle-hud'), speed: $('speed'), carHealthFill: $('car-health-fill'), carName: $('car-name'),
     crosshair: $('crosshair'), hitMarker: $('hit-marker'),
     interactPrompt: $('interact-prompt'), interactText: $('interact-text'),
+    interactKey: $('interact-key'), interactExtra: $('interact-extra'),
     toastContainer: $('toast-container'), missionBanner: $('mission-banner'),
     bannerKicker: $('banner-kicker'), bannerTitle: $('banner-title'), bannerSub: $('banner-sub'),
     hintBar: $('hint-bar'), pauseBtn: $('pause-btn'),
@@ -72,6 +75,11 @@ function boot() {
     roamBtn: $('roam-btn'), completeRestartBtn: $('complete-restart-btn'),
     damageFlash: $('damage-flash'), minimapCanvas: $('minimap'),
     clock: $('clock'), district: $('district'), weather: $('weather'),
+    btnPhone: $('btn-phone'),
+    phoneOverlay: $('phone-overlay'), phoneTitle: $('phone-title'), phoneContent: $('phone-content'),
+    phoneSoftLeft: $('phone-soft-left'), phoneSoftRight: $('phone-soft-right'),
+    phoneLeft: $('phone-left'), phoneRight: $('phone-right'), phoneClock: $('phone-clock'),
+    phoneKeypad: $('phone-keypad'),
   };
 
   // -------------------------------------------------------------------------
@@ -108,7 +116,7 @@ function boot() {
     shake: 0, flash: 0, crashCooldown: 0, trafficHitCooldown: 0, trafficRespawn: 5, lastPedCrimeToast: -10,
     shootTimer: 0, reloading: false, reloadTimer: 0, recoil: 0, lastShotAt: -10, muted: false,
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
-    throttleSmoothed: 0, nearVehicle: null,
+    throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -148,6 +156,10 @@ function boot() {
   const transients = [];
   let currentVehicle = null;
   let taxi = null;
+  let vehicleTransition = null;
+  const phone = {
+    view: 'home', stack: [], index: 0, dial: '', call: null, message: null, job: null, tones: true,
+  };
 
   function allVehicles() {
     const list = parked.slice();
@@ -714,6 +726,11 @@ function boot() {
 
   function wasted() {
     if (S.dead) return;
+    if (S.phoneOpen) closePhone();
+    if (vehicleTransition) {
+      setVehicleDoor(vehicleTransition.v, vehicleTransition.side, false);
+      vehicleTransition = null;
+    }
     S.dead = true; S.deaths++; S.deathTimer = 2.9;
     player.inVehicle = false;
     audio.death(); audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
@@ -1116,6 +1133,34 @@ function boot() {
   // Player on foot
   // -------------------------------------------------------------------------
   function updatePlayer(dt) {
+    if (vehicleTransition) {
+      const tr = vehicleTransition;
+      if (tr.type === 'enter' && !tr.swapped && tr.from && tr.to) {
+        const u = clamp(tr.t / 0.28, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        const px = lerp(tr.from.x, tr.to.x, e), pz = lerp(tr.from.z, tr.to.z, e);
+        player.pos.set(px, world.groundHeightAt(px, pz), pz);
+        player.heading = lerpAngle(tr.fromHeading, tr.toHeading, Math.min(1, u * 1.4));
+        player.human.root.position.copy(player.pos);
+        player.human.root.rotation.y = -player.heading;
+        animateHumanoid(player.human, {
+          speed: 4.2, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: S.recoil,
+        });
+      } else if (tr.type === 'exit' && tr.swapped) {
+        const u = clamp((tr.t - 0.28) / 0.44, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        const px = lerp(tr.door.x, tr.pos.x, e), pz = lerp(tr.door.z, tr.pos.z, e);
+        player.pos.set(px, world.groundHeightAt(px, pz), pz);
+        player.heading = tr.faceHeading;
+        player.human.root.position.copy(player.pos);
+        player.human.root.rotation.y = -player.heading;
+        animateHumanoid(player.human, {
+          speed: u < 0.98 ? 2.4 : 0, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: S.recoil,
+        });
+      }
+      S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
+      return;
+    }
     let mx = 0, mz = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
@@ -1194,16 +1239,63 @@ function boot() {
     return best;
   }
 
+  function exitSpotValid(x, z) {
+    if (z > -46) {
+      if (x < WORLD.LAND_MIN_X + 0.7 || x > WORLD.LAND_MAX_X - 0.7 || z > WORLD.LAND_MAX_Z - 0.7) return false;
+      const minZ = (x < 12 ? WORLD.LAND_MIN_Z_PROM : WORLD.LAND_MIN_Z) + 0.7;
+      if (z < minZ) return false;
+      if (world.isBlocked(x, z, 0.55)) return false;
+      return true;
+    }
+    if (z < WORLD.FAR.maxZ) {
+      if (x < WORLD.FAR.minX + 0.7 || x > WORLD.FAR.maxX - 0.7 || z < WORLD.FAR.minZ + 0.7) return false;
+    } else {
+      const nb = world.nearestBridge(x, z);
+      if (!nb || nb.dist > WORLD.BRIDGE_HALF - 1.0) return false;
+    }
+    // Reject anything the walkable-area constraints would push back.
+    const p = _tmpE.set(x, 0, z);
+    const cx = p.x, cz = p.z;
+    world.constrainToWalkable(p, 0.45);
+    if (Math.hypot(p.x - cx, p.z - cz) > 0.03) return false;
+    if (world.isBlocked(x, z, 0.5)) return false;
+    return true;
+  }
+
   function enterVehicle(v) {
-    if (!v || v === currentVehicle || !canPlay()) return;
+    if (!v || v === currentVehicle || !canPlay() || vehicleTransition) return;
+    clearInputs();
+    const h = v.heading;
+    const rx = Math.cos(h), rz = Math.sin(h);
+    const lat = (player.pos.x - v.pos.x) * rx + (player.pos.z - v.pos.z) * rz;
+    const side = Math.abs(lat) < 0.35 ? 'left' : (lat >= 0 ? 'right' : 'left');
+    let wasCop = false;
     if (v.ai) {
       const i = traffic.indexOf(v);
       if (i >= 0) traffic.splice(i, 1);
-      v.ai = null; v.stunned = 0;
+      v.ai = null; v.stunned = 0; v.speed = 0; v.vel.set(0, 0, 0);
     }
     const ci = copUnits.findIndex((c) => c.vehicle === v);
-    const wasCop = ci >= 0;
+    wasCop = ci >= 0;
     if (wasCop) { copUnits.splice(ci, 1); v.sirenOn = false; v.isPolice = false; }
+    if (!parked.includes(v)) parked.push(v);
+    v.parked = true;
+    v.lastDoorSide = side;
+    setVehicleDoor(v, side, true);
+    audio.doorOpen();
+    const sideSgn = side === 'left' ? -1 : 1;
+    const toX = v.pos.x + rx * sideSgn * (v.spec.width / 2 + 0.7);
+    const toZ = v.pos.z + rz * sideSgn * (v.spec.width / 2 + 0.7);
+    vehicleTransition = {
+      type: 'enter', v, side, t: 0, swapped: false, closed: false, wasCop,
+      from: { x: player.pos.x, z: player.pos.z }, to: { x: toX, z: toZ },
+      fromHeading: player.heading,
+      toHeading: Math.atan2(v.pos.x - toX, -(v.pos.z - toZ)),
+    };
+  }
+
+  function finishEnterSwap(tr) {
+    const v = tr.v;
     const pi = parked.indexOf(v);
     if (pi >= 0) parked.splice(pi, 1);
     v.isPlayer = true; v.parked = false;
@@ -1213,44 +1305,98 @@ function boot() {
     cameraYaw = v.heading; cameraPitch = 0.25; vehicleCamHold = 0;
     S.nearVehicle = null; S.reloading = false;
     audio.uiClick();
-    if (wasCop) { addWanted(1); toast('LCPD', 'Police cruiser stolen! Units responding.', 2800); }
+    if (tr.wasCop) { addWanted(1); toast('LCPD', 'Police cruiser stolen! Units responding.', 2800); }
   }
 
   function exitVehicle() {
     const v = currentVehicle;
-    if (!v) return;
+    if (!v || vehicleTransition || !canPlay()) return;
     if (Math.abs(v.speed) > 13) damagePlayer(8);
     if (S.dead) return;
+    clearInputs();
     const h = v.heading;
     const fx = Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = Math.sin(h);
     const cands = [
-      { x: v.pos.x + rx * 2.3, z: v.pos.z + rz * 2.3 },
-      { x: v.pos.x - rx * 2.3, z: v.pos.z - rz * 2.3 },
-      { x: v.pos.x - fx * 3.1, z: v.pos.z - fz * 3.1 },
-      { x: v.pos.x + fx * 3.5, z: v.pos.z + fz * 3.5 },
+      { x: v.pos.x - rx * 2.3, z: v.pos.z - rz * 2.3, side: 'left' },
+      { x: v.pos.x + rx * 2.3, z: v.pos.z + rz * 2.3, side: 'right' },
+      { x: v.pos.x - fx * 3.1, z: v.pos.z - fz * 3.1, side: v.lastDoorSide || 'left' },
+      { x: v.pos.x + fx * 3.5, z: v.pos.z + fz * 3.5, side: v.lastDoorSide || 'left' },
     ];
     let chosen = null;
     for (const c of cands) {
-      if (c.x < WORLD.LAND_MIN_X + 0.7 || c.x > WORLD.LAND_MAX_X - 0.7 || c.z > WORLD.LAND_MAX_Z - 0.7) continue;
-      const minZ = (c.x < 12 ? WORLD.LAND_MIN_Z_PROM : WORLD.LAND_MIN_Z) + 0.7;
-      if (c.z < minZ) continue;
-      if (world.isBlocked(c.x, c.z, 0.55)) continue;
-      chosen = c; break;
+      if (exitSpotValid(c.x, c.z)) { chosen = c; break; }
     }
-    if (!chosen) chosen = { x: v.pos.x, z: v.pos.z };
+    if (!chosen) chosen = { x: v.pos.x, z: v.pos.z, side: v.lastDoorSide || 'left' };
+    const side = chosen.side;
+    v.lastDoorSide = side;
+    setVehicleDoor(v, side, true);
+    audio.doorOpen();
+    const sideSgn = side === 'left' ? -1 : 1;
+    vehicleTransition = {
+      type: 'exit', v, side, t: 0, swapped: false, closed: false,
+      pos: { x: chosen.x, z: chosen.z },
+      door: { x: v.pos.x + rx * sideSgn * (v.spec.width / 2 + 0.55), z: v.pos.z + rz * sideSgn * (v.spec.width / 2 + 0.55) },
+      faceHeading: Math.atan2(rx * sideSgn, -(rz * sideSgn)),
+    };
+  }
+
+  function finishExitSwap(tr) {
+    const v = tr.v;
     v.isPlayer = false; v.parked = true; v.sirenOn = false;
-    if (!v._destroyed && v.health > 0) parked.push(v);
+    v.vel.set(0, 0, 0); v.speed = 0;
+    if (!v._destroyed && v.health > 0 && !parked.includes(v)) parked.push(v);
     currentVehicle = null;
     player.inVehicle = false; player.human.root.visible = true;
-    player.pos.set(chosen.x, world.groundHeightAt(chosen.x, chosen.z), chosen.z);
-    player.heading = h; player.vy = 0; player.grounded = true;
-    cameraYaw = h; cameraPitch = 0.07; vehicleCamHold = 0;
+    const px = tr.pos.x, pz = tr.pos.z;
+    player.pos.set(px, world.groundHeightAt(px, pz), pz);
+    player.heading = v.heading; player.vy = 0; player.grounded = true;
+    cameraYaw = v.heading; cameraPitch = 0.07; vehicleCamHold = 0;
     audio.uiClick();
     audio.updateEngine(false, 0, 0);
   }
 
+  function updateVehicleTransition(dt) {
+    if (!vehicleTransition) return;
+    const tr = vehicleTransition;
+    tr.t += dt;
+    if (tr.type === 'enter') {
+      if (!tr.swapped && tr.t >= 0.28) { tr.swapped = true; finishEnterSwap(tr); }
+    } else {
+      if (!tr.swapped) {
+        tr.v.vel.x *= Math.max(0, 1 - dt * 9);
+        tr.v.vel.z *= Math.max(0, 1 - dt * 9);
+        tr.v.speed = Math.sign(tr.v.speed || 1) * Math.hypot(tr.v.vel.x, tr.v.vel.z);
+        if (tr.t >= 0.28) { tr.swapped = true; finishExitSwap(tr); }
+      }
+    }
+    if (tr.swapped && !tr.closed && tr.t >= 0.52) {
+      tr.closed = true;
+      setVehicleDoor(tr.v, tr.side, false);
+      audio.doorClose();
+    }
+    if (tr.t >= 0.96) {
+      if (vehicleTransition === tr) vehicleTransition = null;
+    }
+  }
+
+  function toggleCarPart(name) {
+    if (!canPlay() || vehicleTransition || S.phoneOpen) return;
+    const v = currentVehicle || findNearestVehicle(4.2);
+    if (!v || v._destroyed || !v.parts || !v.parts[name]) return;
+    if (!currentVehicle && (v.ai || Math.abs(v.speed) > 0.8)) return;
+    if (currentVehicle && Math.abs(v.speed) > 2.5) {
+      toast(v.name || v.spec.name, `Stop before opening the ${name === 'trunk' ? 'trunk' : 'hood'}.`, 1600);
+      return;
+    }
+    const p = v.parts[name];
+    const open = p.target < 0.5;
+    setVehiclePart(v, name, open);
+    audio.latch(open);
+    if (open) toast(v.name || v.spec.name, name === 'trunk' ? 'Trunk opened' : 'Hood opened — engine bay exposed', 1400);
+  }
+
   function interact() {
-    if (!canPlay()) return;
+    if (!canPlay() || vehicleTransition) return;
     if (currentVehicle) { exitVehicle(); return; }
     const v = S.nearVehicle || findNearestVehicle(4.2);
     if (v) enterVehicle(v);
@@ -1315,6 +1461,10 @@ function boot() {
     S.crashCooldown = Math.max(0, S.crashCooldown - dt);
     S.flash = Math.max(0, S.flash - dt * 1.8);
     if (!currentVehicle) return;
+    if (vehicleTransition) {
+      S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 8);
+      return;
+    }
     const v = currentVehicle;
     let throttle = 0, steer = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
@@ -1555,16 +1705,25 @@ function boot() {
     const clockTxt = `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
     if (clockTxt !== hudCache.clock) { el.clock.textContent = clockTxt; hudCache.clock = clockTxt; }
     S.nearVehicle = null;
-    let prompt = '';
-    if (!inV && !S.dead && !S.overlayOpen) {
-      const nv = findNearestVehicle(4.2);
-      S.nearVehicle = nv;
-      if (nv) prompt = `Steal the ${nv.name || nv.spec.name}`;
+    let prompt = '', promptExtra = false;
+    if (!S.dead && !S.overlayOpen && !S.phoneOpen) {
+      if (!inV) {
+        const nv = findNearestVehicle(4.2);
+        S.nearVehicle = nv;
+        if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
+      } else if (currentVehicle && !vehicleTransition && Math.abs(currentVehicle.speed) < 2.5) {
+        prompt = 'Exit vehicle';
+        promptExtra = true;
+      }
     }
-    if (prompt !== hudCache.prompt) {
-      if (prompt) el.interactText.textContent = prompt;
+    const promptId = prompt ? `${prompt}|${promptExtra ? '1' : '0'}` : '';
+    if (promptId !== hudCache.prompt) {
+      if (prompt) {
+        el.interactText.textContent = prompt;
+        el.interactExtra.classList.toggle('hidden', !promptExtra);
+      }
       el.interactPrompt.classList.toggle('hidden', !prompt);
-      hudCache.prompt = prompt;
+      hudCache.prompt = promptId;
     }
     if (Math.abs(S.flash - hudCache.flash) > 0.01) {
       el.damageFlash.style.opacity = clamp(S.flash, 0, 1).toFixed(2);
@@ -1653,6 +1812,287 @@ function boot() {
     audio.resume(); audio.uiClick();
   }
 
+  // -------------------------------------------------------------------------
+  // Old phone (GTA IV style candybar menu)
+  // -------------------------------------------------------------------------
+  const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function phoneClockText() {
+    const totalMin = (17 * 60 + 42 + Math.floor(time * 0.4)) % (24 * 60);
+    return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+  }
+
+  function openPhone() {
+    if (!canPlay() || S.phoneOpen || S.overlayOpen) return;
+    S.phoneOpen = true;
+    phone.view = 'home'; phone.stack = []; phone.index = 0;
+    phone.dial = ''; phone.call = null; phone.message = null; phone.job = null;
+    clearInputs();
+    el.phoneOverlay.classList.remove('hidden');
+    el.phoneOverlay.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('phone-open');
+    audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
+    audio.resume(); audio.uiClick();
+    renderPhone();
+  }
+
+  function closePhone() {
+    if (!S.phoneOpen) return;
+    S.phoneOpen = false;
+    el.phoneOverlay.classList.add('hidden');
+    el.phoneOverlay.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('phone-open');
+    clearInputs();
+    audio.uiClick();
+  }
+
+  function phoneGo(view) {
+    if (view === phone.view) return;
+    phone.stack.push(phone.view);
+    phone.view = view;
+    phone.index = 0;
+    renderPhone();
+  }
+
+  function phoneBack() {
+    if (!phone.stack.length) { closePhone(); return; }
+    phone.view = phone.stack.pop();
+    phone.index = 0;
+    renderPhone();
+    audio.uiClick();
+  }
+
+  function phoneCallText(name) {
+    if (name === 'Little Vinny') {
+      if (mission.active) {
+        const m = missions[S.missionIndex];
+        return `${m.title}: ${m.objective()}. Reward: $${m.reward}.`;
+      }
+      if (S.storyComplete) return "You're a legend on the waterfront now, my friend. Enjoy the evening — you've earned it.";
+      if (S.pendingNext) {
+        S.missionCooldown = Math.min(S.missionCooldown, 0.9);
+        return "I'm setting up the next job right now. Stay close — details incoming.";
+      }
+      return "Stay close to the boardwalk. I'll have work for you soon.";
+    }
+    if (name === 'Liberty Cab') {
+      if (!taxi || taxi._destroyed || taxi.health <= 0) {
+        spawnTaxi();
+        return 'Liberty Cab, 24/7. We just sent a yellow cab to the boardwalk near the pier.';
+      }
+      return 'Liberty Cab, 24/7. Your cab is already parked on the boardwalk. Try not to scratch the paint.';
+    }
+    if (name === 'LCPD Dispatch') {
+      if (S.wanted > 0) return '911, what is your emergency? ... All units are already responding to your location. Please remain where you are.';
+      return '911, what is your emergency? ... The Northwood Bridge? It was fully reopened, sir — the whole span is drivable. Have a good evening.';
+    }
+    if (name === 'Voicemail') {
+      return "One new message from Little Vinny: 'Fresh off the boat, huh? Come find me by the bench on the boardwalk.'";
+    }
+    return 'The number you have dialed is not in service. Try the Phonebook for contacts.';
+  }
+
+  function startPhoneCall(name) {
+    phone.call = { name, state: 'CONNECTED', text: phoneCallText(name) };
+    phone.stack.push(phone.view);
+    phone.view = 'call'; phone.index = 0;
+    audio.blip();
+    renderPhone();
+  }
+
+  function phoneMessages() {
+    const list = [];
+    if (mission.active) {
+      const m = missions[S.missionIndex];
+      list.push({ title: m.title, from: 'Little Vinny', time: 'NOW', badge: 'NEW', body: `${m.objective()}\n\nReward: $${m.reward}` });
+    }
+    for (let i = S.missionsDone - 1; i >= 0; i--) {
+      const m = missions[i];
+      if (!m) continue;
+      list.push({ title: m.title, from: 'Little Vinny', time: 'READ', body: `${m.outro}\n\nReward collected: $${m.reward}` });
+    }
+    if (S.storyComplete) {
+      list.push({ title: 'The Waterfront Is Yours', from: 'Little Vinny', time: 'NOW', badge: 'NEW', body: 'Four jobs. One golden evening. Liberty City is yours to roam. Enjoy the evening, my friend.' });
+    }
+    if (!list.length) {
+      list.push({ title: 'Welcome to Liberty City', from: 'Little Vinny', time: 'NEW', badge: 'NEW', body: 'Fresh off the boat, huh? Come find me by the bench on the boardwalk in Castle Gardens.' });
+    }
+    return list;
+  }
+
+  const MISSION_HINTS = [
+    'Little Vinny is waiting by the bench on the Castle Gardens boardwalk, just off the promenade.',
+    'A yellow Liberty Cab is parked on the boardwalk. Drive it to the auto garage on the north side of Easton.',
+    'The Bohan crew is holding the loading lot by the docks in Easton. Clear them out — and watch yourself.',
+    'Grab the cash at the loading lot, lose the LCPD, then meet Little Vinny back on the boardwalk.',
+  ];
+
+  function phoneItems() {
+    if (phone.view === 'home') return [
+      { icon: '☎', label: 'Phonebook', sub: 'Call a contact', onSelect: () => phoneGo('contacts') },
+      { icon: '✉', label: 'Messages', sub: 'Text inbox', badge: String(phoneMessages().length), onSelect: () => phoneGo('messages') },
+      { icon: '★', label: 'Jobs', sub: 'Mission log', badge: `${S.missionsDone}/${missions.length}`, onSelect: () => phoneGo('jobs') },
+      { icon: '⚙', label: 'Settings', sub: 'Sound & phone info', onSelect: () => phoneGo('options') },
+    ];
+    if (phone.view === 'contacts') return [
+      { icon: 'V', label: 'Little Vinny', sub: 'Jobs & hints', onSelect: () => startPhoneCall('Little Vinny') },
+      { icon: 'C', label: 'Liberty Cab', sub: 'Request a cab', onSelect: () => startPhoneCall('Liberty Cab') },
+      { icon: '9', label: 'LCPD Dispatch', sub: 'Emergency line', onSelect: () => startPhoneCall('LCPD Dispatch') },
+      { icon: '✉', label: 'Voicemail', sub: 'Speed dial 1', onSelect: () => startPhoneCall('Voicemail') },
+    ];
+    if (phone.view === 'messages') {
+      return phoneMessages().map((m) => ({
+        icon: '✉', label: m.title, sub: `From ${m.from} · ${m.time}`, badge: m.badge || '',
+        onSelect: () => { phone.message = m; phoneGo('message'); },
+      }));
+    }
+    if (phone.view === 'message') return [
+      { icon: '↩', label: 'Back', sub: 'Inbox', onSelect: () => phoneBack() },
+      { icon: '☎', label: 'Call Little Vinny', sub: 'Jobs & hints', onSelect: () => startPhoneCall('Little Vinny') },
+    ];
+    if (phone.view === 'jobs') {
+      return missions.map((m, i) => {
+        const done = S.storyComplete || i < S.missionsDone;
+        const active = mission.active && i === S.missionIndex;
+        const nextIndex = S.pendingNext ? S.nextMissionIndex : S.missionIndex;
+        const status = done ? 'DONE' : active ? 'ACTIVE' : (i === nextIndex ? 'NEXT' : 'LOCKED');
+        return {
+          icon: done ? '✓' : active ? '▶' : i + 1,
+          label: m.title, sub: `Mission ${i + 1} · $${m.reward}`, badge: status,
+          onSelect: () => {
+            let body;
+            if (done) body = m.outro;
+            else if (active) body = m.objective();
+            else if (status === 'NEXT') body = MISSION_HINTS[i] || 'Details incoming from Little Vinny.';
+            else body = 'Locked. Finish the current job first — Little Vinny will be in touch.';
+            phone.job = { title: m.title, status, reward: m.reward, body };
+            phoneGo('job');
+          },
+        };
+      });
+    }
+    if (phone.view === 'job') return [
+      { icon: '↩', label: 'Back', sub: 'Mission log', onSelect: () => phoneBack() },
+      { icon: '☎', label: 'Call Little Vinny', sub: 'Jobs & hints', onSelect: () => startPhoneCall('Little Vinny') },
+    ];
+    if (phone.view === 'options') return [
+      { icon: '♪', label: `Sound: ${S.muted ? 'Off' : 'On'}`, sub: S.muted ? 'Enable game audio' : 'Mute game audio', onSelect: () => { toggleMute(); renderPhone(); } },
+      { icon: '#', label: `Keypad tones: ${phone.tones ? 'On' : 'Off'}`, sub: 'DTMF feedback', onSelect: () => { phone.tones = !phone.tones; audio.blip(); renderPhone(); } },
+      { icon: 'i', label: 'About phone', sub: 'Badger M2 · 2007', onSelect: () => phoneGo('about') },
+      { icon: '⏻', label: 'Close phone', sub: 'Back to Liberty City', onSelect: closePhone },
+    ];
+    if (phone.view === 'about') return [
+      { icon: '↩', label: 'Back', sub: 'Settings', onSelect: () => phoneBack() },
+    ];
+    if (phone.view === 'dial') {
+      if (!phone.dial) return [
+        { icon: '1', label: 'Voicemail', sub: 'Speed dial 1', onSelect: () => { phone.dial = '1'; renderPhone(); } },
+        { icon: '↩', label: 'Back', sub: 'Menu', onSelect: () => phoneBack() },
+      ];
+      return [
+        { icon: '✆', label: `Call ${phone.dial}`, sub: 'Place call', onSelect: () => {
+          phone.call = { name: phone.dial, state: 'CALLING', text: phone.dial === '1' ? phoneCallText('Voicemail') : 'The number you have dialed is not in service. Try the Phonebook for contacts.' };
+          phone.stack = []; phone.view = 'call'; phone.index = 0; audio.blip(); renderPhone();
+        } },
+        { icon: '⌫', label: 'Delete last digit', sub: 'Edit number', onSelect: () => { phone.dial = phone.dial.slice(0, -1); renderPhone(); } },
+        { icon: '✕', label: 'Clear', sub: 'Erase number', onSelect: () => { phone.dial = ''; renderPhone(); } },
+        { icon: '↩', label: 'Back', sub: 'Menu', onSelect: () => phoneBack() },
+      ];
+    }
+    if (phone.view === 'call') return [
+      { icon: '✆', label: 'End call', sub: 'Hang up', onSelect: () => { phone.call = null; phone.stack = []; phone.view = 'home'; phone.index = 0; audio.uiClick(); renderPhone(); } },
+    ];
+    return [];
+  }
+
+  function phoneKey(key) {
+    if (!/^[0-9*#]$/.test(key)) return;
+    if (phone.view === 'call') return;
+    if (phone.tones) audio.phoneKey(key);
+    if (phone.view !== 'dial') {
+      phone.stack.push(phone.view);
+      phone.view = 'dial';
+      phone.index = 0;
+      phone.dial = '';
+    }
+    if (phone.dial.length < 16) phone.dial += key;
+    renderPhone();
+  }
+
+  function phoneNavigate(delta) {
+    const n = phoneItems().length;
+    if (!n) return;
+    phone.index = (phone.index + delta + n) % n;
+    audio.tone(780, 0.03, 'square', 0.022);
+    renderPhone();
+  }
+
+  function phoneSelect() {
+    const items = phoneItems();
+    const item = items[phone.index];
+    if (!item) return;
+    audio.uiClick();
+    item.onSelect();
+  }
+
+  function renderPhone() {
+    if (!S.phoneOpen) return;
+    const items = phoneItems();
+    phone.index = clamp(phone.index, 0, Math.max(0, items.length - 1));
+    let title = 'MENU';
+    let extra = '';
+    if (phone.view === 'home') title = 'MENU';
+    else if (phone.view === 'contacts') title = 'PHONEBOOK';
+    else if (phone.view === 'messages') title = 'MESSAGES';
+    else if (phone.view === 'message' && phone.message) {
+      title = 'MESSAGE';
+      const m = phone.message;
+      extra = `<div class="phone-message-meta">FROM: ${escapeHtml(m.from)} · ${escapeHtml(m.time)}</div><div class="phone-message-body">${escapeHtml(m.body)}</div>`;
+    }
+    else if (phone.view === 'jobs') title = 'JOBS';
+    else if (phone.view === 'job' && phone.job) {
+      title = 'JOB';
+      const j = phone.job;
+      extra = `<div class="phone-message-meta">${escapeHtml(j.title)} · ${escapeHtml(j.status)} · $${j.reward}</div><div class="phone-message-body">${escapeHtml(j.body)}</div>`;
+    }
+    else if (phone.view === 'options') title = 'SETTINGS';
+    else if (phone.view === 'about') {
+      title = 'ABOUT PHONE';
+      extra = `<div class="phone-message-meta">BADGER M2 · 2007</div><div class="phone-message-body">A sturdy little candybar phone from Liberty City's favourite carrier. Signal bars not guaranteed underground, in tunnels, or on the far side of the Northwood Bridge.\n\nSnake? Snake! SNAAAAKE!</div>`;
+    }
+    else if (phone.view === 'dial') title = phone.dial ? `DIAL · ${phone.dial}` : 'DIAL';
+    else if (phone.view === 'call' && phone.call) {
+      title = 'CALL';
+      const c = phone.call;
+      const initials = c.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '??';
+      extra = `<div class="phone-call-head">
+        <div class="phone-call-avatar">${escapeHtml(initials)}</div>
+        <div class="phone-call-meta">
+          <div class="phone-call-name">${escapeHtml(c.name)} <span class="call-wave"><i></i><i></i><i></i><i></i></span></div>
+          <div class="phone-call-state">${escapeHtml(c.state)} · ${phoneClockText()}</div>
+        </div>
+      </div>
+      <div class="phone-call-text">${escapeHtml(c.text)}</div>`;
+    }
+    if (phone.view === 'dial' && phone.dial) extra = `<div class="phone-dial-number">${escapeHtml(phone.dial)}</div>`;
+    el.phoneTitle.textContent = title;
+    const rows = items.map((it, i) => `<button type="button" class="phone-item${i === phone.index ? ' selected' : ''}" data-phone-index="${i}">
+      <span class="pi-icon">${escapeHtml(it.icon || '•')}</span>
+      <span class="pi-text"><span class="pi-label">${escapeHtml(it.label)}</span>${it.sub ? `<span class="pi-sub">${escapeHtml(it.sub)}</span>` : ''}</span>
+      ${it.badge ? `<span class="pi-badge">${escapeHtml(it.badge)}</span>` : ''}
+    </button>`).join('');
+    el.phoneContent.innerHTML = extra + rows;
+    const sel = el.phoneContent.querySelector('.phone-item.selected');
+    if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+    const softL = phone.view === 'home' ? 'EXIT' : 'BACK';
+    const softR = items.length ? 'SELECT' : '';
+    el.phoneSoftLeft.textContent = softL;
+    el.phoneSoftRight.textContent = softR;
+    el.phoneLeft.textContent = softL;
+    el.phoneRight.textContent = softR;
+    el.phoneClock.textContent = phoneClockText();
+  }
+
   function updateDead(dt) {
     S.deathTimer -= dt;
     S.flash = Math.max(0, S.flash - dt * 1.8);
@@ -1668,6 +2108,12 @@ function boot() {
     if (S.hintTimer > 0) {
       S.hintTimer -= dt;
       if (S.hintTimer <= 0 && !S.hintFaded) { S.hintFaded = true; el.hintBar.classList.add('fade'); }
+    }
+    updateVehicleTransition(dt);
+    for (const v of allVehicles()) updateVehicleParts(v, dt);
+    if (S.phoneOpen) {
+      const pt = phoneClockText();
+      if (el.phoneClock.textContent !== pt) el.phoneClock.textContent = pt;
     }
     if (currentVehicle) updateCurrentVehicle(dt); else updatePlayer(dt);
     if (S.dead) return;
@@ -1733,6 +2179,34 @@ function boot() {
     else jumpQueued = true;
   }, () => { touchJump = false; });
   bindHoldButton(el.btnEnter, () => interact(), null);
+  bindHoldButton(el.btnPhone, () => openPhone(), null);
+
+  // Phone UI pointer controls
+  el.phoneLeft.addEventListener('click', () => {
+    if (!S.phoneOpen) return;
+    if (phone.view === 'home') closePhone(); else phoneBack();
+  });
+  el.phoneRight.addEventListener('click', () => { if (S.phoneOpen) phoneSelect(); });
+  el.phoneKeypad.addEventListener('click', (e) => {
+    const btn = e.target.closest ? e.target.closest('[data-key]') : null;
+    if (btn && S.phoneOpen) phoneKey(btn.dataset.key);
+  });
+  el.phoneContent.addEventListener('click', (e) => {
+    const btn = e.target.closest ? e.target.closest('[data-phone-index]') : null;
+    if (!btn || !S.phoneOpen) return;
+    phone.index = Number(btn.dataset.phoneIndex) || 0;
+    phoneSelect();
+  });
+  document.querySelectorAll('[data-phone-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!S.phoneOpen) return;
+      const nav = btn.dataset.phoneNav;
+      if (nav === 'up') phoneNavigate(-1);
+      else if (nav === 'down') phoneNavigate(1);
+      else if (nav === 'left') { if (phone.view === 'home') closePhone(); else phoneBack(); }
+      else phoneSelect();
+    });
+  });
 
   window.addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
@@ -1740,9 +2214,31 @@ function boot() {
       if (e.code === 'Enter' && !e.repeat) startGame();
       return;
     }
+    if (S.phoneOpen) {
+      e.preventDefault();
+      if (e.code === 'Tab' || e.code === 'KeyQ') { closePhone(); return; }
+      if (e.repeat && !['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(e.code)) return;
+      if (e.code === 'Escape') phoneBack();
+      else if (e.code === 'ArrowUp' || e.code === 'KeyW') phoneNavigate(-1);
+      else if (e.code === 'ArrowDown' || e.code === 'KeyS') phoneNavigate(1);
+      else if (e.code === 'ArrowLeft') { if (phone.view === 'home') closePhone(); else phoneBack(); }
+      else if (e.code === 'ArrowRight' || e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') phoneSelect();
+      else if (e.code === 'Backspace') {
+        if (phone.view === 'dial' && phone.dial) { phone.dial = phone.dial.slice(0, -1); renderPhone(); }
+        else if (phone.view !== 'home') phoneBack();
+      } else {
+        const dm = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+        if (dm) phoneKey(dm[1]);
+      }
+      return;
+    }
+    if (e.code === 'Tab') { e.preventDefault(); openPhone(); return; }
     keys.add(e.code);
     if (e.repeat) return;
     if (e.code === 'KeyE') interact();
+    else if (e.code === 'KeyQ') openPhone();
+    else if (e.code === 'KeyT') toggleCarPart('trunk');
+    else if (e.code === 'KeyG') toggleCarPart('hood');
     else if (e.code === 'KeyR') startReload();
     else if (e.code === 'KeyM') toggleMute();
     else if (e.code === 'KeyH') { if (currentVehicle && canPlay()) audio.horn(); }
@@ -1859,6 +2355,8 @@ function boot() {
     get copUnits() { return copUnits; },
     enterVehicle, exitVehicle, fireWeapon, addWanted, spawnCop, spawnEnemy, startMission,
     completeMission, failMission, startGame, setPaused, togglePause,
+    openPhone, closePhone, toggleCarPart, phone,
+    get vehicleTransition() { return vehicleTransition; },
     setCamera(yaw, pitch) { cameraYaw = yaw; if (pitch !== undefined) cameraPitch = pitch; },
     getCamera() { return { yaw: cameraYaw, pitch: cameraPitch }; },
     teleport(x, z, heading) {

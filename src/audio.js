@@ -123,6 +123,31 @@ export class GameAudio {
   }
   uiClick() { this.tone(560, 0.07, 'triangle', 0.09, 0, 420); }
   horn() { this.tone(370, 0.35, 'square', 0.07); this.tone(440, 0.35, 'square', 0.05, 0.01); }
+  doorOpen() {
+    this.noise(0.07, 0.11, 1500, 'bandpass', 1.4);
+    this.tone(220, 0.08, 'square', 0.035, 0, 150);
+    this.tone(130, 0.12, 'triangle', 0.05, 0.05, 95);
+  }
+  doorClose() {
+    this.noise(0.1, 0.2, 240, 'lowpass', 0.8);
+    this.tone(92, 0.11, 'triangle', 0.1, 0, 58);
+    this.tone(1100, 0.025, 'square', 0.025, 0.01);
+  }
+  latch(open = true) {
+    this.noise(0.055, 0.13, open ? 1700 : 260, open ? 'bandpass' : 'lowpass', 1.2);
+    this.tone(open ? 340 : 115, 0.07, 'square', 0.04, 0, open ? 210 : 65);
+    if (open) this.tone(180, 0.18, 'sawtooth', 0.018, 0.05, 130);
+  }
+  phoneKey(digit = '1') {
+    const map = {
+      '1': [697, 1209], '2': [697, 1336], '3': [697, 1477], '4': [770, 1209], '5': [770, 1336],
+      '6': [770, 1477], '7': [852, 1209], '8': [852, 1336], '9': [852, 1477], '*': [941, 1209],
+      '0': [941, 1336], '#': [941, 1477],
+    };
+    const f = map[digit] || map['1'];
+    this.tone(f[0], 0.075, 'sine', 0.035);
+    this.tone(f[1], 0.075, 'sine', 0.03);
+  }
 
   startEngine() {
     if (!this.ctx || this.engine) return;

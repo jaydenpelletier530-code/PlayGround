@@ -104,6 +104,17 @@ export class Minimap {
       }
     }
 
+    // far shore district (Northwood) across the bridge
+    const farRect = [[-132, -270], [44, -270], [44, -412], [-132, -412]].map(([x, z]) => tx(x, z));
+    ctx.beginPath();
+    farRect.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.closePath();
+    ctx.fillStyle = '#c9c1ac';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(50,44,36,0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
     // bridge (stone band + road)
     const drawPoly = (samples, width, color, centerLine) => {
       if (!samples || samples.length < 2) return;
@@ -125,6 +136,19 @@ export class Minimap {
     };
     drawPoly(world.bridgeSamples, 15.6, '#a79a82', null);
     drawPoly(world.bridgeSamples, 11.2, '#706e6a', '#d8b858');
+    // far shore road continuing inland
+    if (world.bridgeSamples && world.bridgeSamples.length > 2) {
+      const endB = world.bridgeSamples[world.bridgeSamples.length - 1];
+      const [x0, y0] = tx(endB.x, endB.z);
+      const [x1, y1] = tx(endB.x + endB.tx * 96, endB.z + endB.tz * 96);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = '#706e6a';
+      ctx.lineWidth = 11.2 * scale;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = '#d8b858';
+      ctx.lineWidth = Math.max(1, 0.45 * scale);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
     // road
     drawPoly(world.roadSamples, 12.6, '#a0947f', null);
     drawPoly(world.roadSamples, 10.2, '#706e6a', '#d8b858');

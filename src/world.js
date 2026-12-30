@@ -19,6 +19,8 @@ export const WORLD = {
   LAND_MIN_Z: -54.15,
   LAND_MAX_X: 246,
   LAND_MAX_Z: 228,
+  // Accessible waterfront district on the far side of Northwood Bridge.
+  FAR: { minX: -132, maxX: 44, minZ: -412, maxZ: -270, y: 0.2 },
 };
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -199,28 +201,71 @@ export function createWorld(scene, renderer) {
       uniform float uTime;
       uniform vec3 uSunDir;
       varying vec3 vWorld;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p); vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      // Sum of directional swell waves.
+      float waveH(vec2 p, float t){
+        float h = 0.0;
+        h += sin(dot(p, vec2(0.11, 0.07)) + t * 0.85) * 0.50;
+        h += sin(dot(p, vec2(-0.09, 0.16)) + t * 1.05) * 0.32;
+        h += sin(dot(p, vec2(0.23, 0.19)) + t * 1.45) * 0.18;
+        h += sin(dot(p, vec2(-0.36, 0.28)) + t * 1.90) * 0.10;
+        h += sin(dot(p, vec2(0.61, -0.47)) + t * 2.60) * 0.05;
+        return h;
+      }
+      float ripple(vec2 p, float t){
+        return sin(dot(p, vec2(2.3, 1.7)) + t * 3.1) * 0.5 + sin(dot(p, vec2(-1.9, 2.6)) - t * 2.7) * 0.5;
+      }
       void main(){
         vec2 p = vWorld.xz;
         float t = uTime;
-        float w1 = sin(p.x * 0.21 + t * 0.8 + sin(p.y * 0.12 + t * 0.4) * 2.2);
-        float w2 = sin(p.y * 0.27 - t * 0.65 + sin(p.x * 0.09 - t * 0.2) * 2.0);
-        float w3 = sin((p.x + p.y) * 0.55 + t * 1.2);
-        float w4 = sin((p.x - p.y * 0.6) * 0.9 - t * 1.5);
-        vec3 n = normalize(vec3((w1 * 0.055 + w3 * 0.03), 1.0, (w2 * 0.06 + w4 * 0.025)));
+        float e = 0.35;
+        float h0 = waveH(p, t);
+        float hx = waveH(p + vec2(e, 0.0), t);
+        float hz = waveH(p + vec2(0.0, e), t);
+        float rx = ripple(p * 1.4 + vec2(t * 0.4, 0.0), t);
+        float rz = ripple(p * 1.4 + vec2(3.1, 1.7 - t * 0.3), t);
+        vec3 n = normalize(vec3((h0 - hx) * 0.55 + rx * 0.035, 1.0, (h0 - hz) * 0.55 + rz * 0.035));
         vec3 viewDir = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - max(dot(viewDir, n), 0.0), 3.0);
-        vec3 deep = vec3(0.09, 0.20, 0.27);
-        vec3 skyRef = vec3(0.70, 0.79, 0.84);
-        vec3 col = mix(deep, skyRef, clamp(fres * 0.9 + 0.10, 0.0, 1.0));
-        vec3 sdir = normalize(vec3(uSunDir.x, 0.22, uSunDir.z));
+        float ndv = max(dot(n, viewDir), 0.0);
+        float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+
+        // Reflected golden-hour sky
         vec3 r = reflect(-viewDir, n);
-        float sun = max(dot(r, sdir), 0.0);
-        col += vec3(1.0, 0.78, 0.52) * pow(sun, 70.0) * 1.5;
-        col += vec3(1.0, 0.70, 0.45) * pow(sun, 10.0) * 0.15;
-        float sp = pow(max(sin(p.x * 1.7 + t * 2.2) * sin(p.y * 1.4 - t * 1.7), 0.0), 22.0);
-        col += vec3(1.0, 0.9, 0.74) * sp * 0.28;
+        r.y = max(r.y, 0.02);
+        vec3 sdir = normalize(uSunDir);
+        vec3 zen = vec3(0.20, 0.42, 0.68);
+        vec3 mid = vec3(0.50, 0.67, 0.84);
+        vec3 hor = vec3(1.00, 0.80, 0.58);
+        float rh = clamp(r.y, 0.0, 1.0);
+        vec3 skyRef = mix(hor, mid, smoothstep(0.0, 0.16, rh));
+        skyRef = mix(skyRef, zen, smoothstep(0.14, 0.70, rh));
+        float sunAmt = max(dot(r, sdir), 0.0);
+        skyRef += vec3(1.0, 0.72, 0.42) * pow(sunAmt, 8.0) * 0.55;
+
+        // Water body: dark depths with lighter crests and warm backlit scatter
+        vec3 deep = vec3(0.030, 0.11, 0.16);
+        vec3 shallow = vec3(0.075, 0.24, 0.26);
+        vec3 body = mix(deep, shallow, clamp(h0 * 0.35 + 0.5, 0.0, 1.0));
+        body += vec3(0.18, 0.12, 0.05) * pow(max(dot(viewDir, -sdir) * 0.5 + 0.5, 0.0), 3.0) * clamp(h0 * 0.5 + 0.4, 0.0, 1.0);
+
+        vec3 col = mix(body, skyRef, fres);
+
+        // Sun specular: crisp glints + broad sheen + sparkle field
+        vec3 hvec = normalize(viewDir + sdir);
+        float nh = max(dot(n, hvec), 0.0);
+        float spec = pow(nh, 420.0) * 3.2 + pow(nh, 48.0) * 0.35;
+        float sparkle = pow(noise(p * 2.6 + vec2(t * 0.6, -t * 0.35)) * 0.65 + noise(p * 5.2 - vec2(t * 0.8, t * 0.45)) * 0.35, 12.0);
+        col += vec3(1.0, 0.86, 0.62) * spec + vec3(1.0, 0.92, 0.75) * sparkle * pow(sunAmt, 3.0) * 0.9;
+
+        // Atmospheric haze toward the horizon
         float dist = length(cameraPosition.xz - vWorld.xz);
-        col = mix(col, vec3(0.86, 0.83, 0.76), smoothstep(170.0, 780.0, dist) * 0.78);
+        vec3 haze = vec3(0.86, 0.80, 0.69);
+        col = mix(col, haze, smoothstep(140.0, 820.0, dist) * 0.85);
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -300,7 +345,11 @@ export function createWorld(scene, renderer) {
   const bridgeSamples = sampleCurve([
     [58, 0, -52], [63, 0, -92], [55, 0, -135], [36, 0, -180], [8, 0, -225], [-22, 0, -276],
   ], 160);
-  for (const s of bridgeSamples) s.y = 0.05 + 7.0 * smoothstep(0.015, 0.17, s.u);
+  // Smooth arch: gentle climb, long flat crown between the towers, gradual descent to the far shore (no bumps).
+  for (const s of bridgeSamples) {
+    const arch = smoothstep(0.035, 0.235, s.u) - smoothstep(0.76, 0.965, s.u);
+    s.y = 0.05 + 0.15 * smoothstep(0.94, 0.995, s.u) + 7.0 * arch;
+  }
 
   function deckYAt(u) {
     const f = clamp(u, 0, 1) * (bridgeSamples.length - 1);
@@ -720,47 +769,7 @@ export function createWorld(scene, renderer) {
     bridgeGroup.add(inst);
   }
 
-  // Far-end closure: the span is still under repair, so the last section is fenced off.
-  const BRIDGE_BLOCK_INDEX = 150;
-  {
-    const s = bridgeSamples[BRIDGE_BLOCK_INDEX];
-    const g = new THREE.Group();
-    g.position.set(s.x, s.y, s.z);
-    g.rotation.y = Math.atan2(s.tx, s.tz);
-    const jerseyMat = new THREE.MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.92 });
-    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xd9641f, roughness: 0.7 });
-    const creamMat = new THREE.MeshStandardMaterial({ color: 0xece5d6, roughness: 0.75 });
-    const amberMat = new THREE.MeshStandardMaterial({ color: 0xffb02e, emissive: 0xff8a12, emissiveIntensity: 2.4, roughness: 0.35 });
-    animated.push((dt, time) => { amberMat.emissiveIntensity = 0.9 + 2.8 * (Math.sin(time * 5.4) > 0 ? 1 : 0.08); });
-    for (const bx of [-4.15, -1.4, 1.4, 4.15]) {
-      const jb = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.92, 0.52), jerseyMat);
-      jb.position.set(bx, 0.46, 0); jb.castShadow = true; g.add(jb);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.26, 0.3), jerseyMat);
-      top.position.set(bx, 1.05, 0); top.castShadow = true; g.add(top);
-      for (const sx of [-0.82, 0.82]) {
-        const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.03), orangeMat);
-        reflector.position.set(bx + sx, 0.68, -0.265); g.add(reflector);
-      }
-    }
-    for (const px of [-4.95, 4.95]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.5, 0.16), ironMat);
-      post.position.set(px, 1.75, 0.3); post.castShadow = true; g.add(post);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), amberMat);
-      lamp.position.set(px, 3.68, 0.3); g.add(lamp);
-    }
-    // striped rail above the sign
-    for (let k = 0; k < 8; k++) {
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.4, 0.12), k % 2 ? creamMat : orangeMat);
-      seg.position.set(-4.27 + k * 1.22, 3.22, 0.3); seg.castShadow = true; g.add(seg);
-    }
-    const signTex = makeSignTexture('BRIDGE CLOSED', { bg: '#a8341a', fg: '#fff3d6', accent: '#ffd166', border: '#fff3d6', sub: 'NORTHWOOD SPAN · USE THE FERRY', w: 768, h: 256 });
-    const board = new THREE.Mesh(new THREE.BoxGeometry(6.9, 2.05, 0.1), new THREE.MeshStandardMaterial({ color: 0x8f8b83, roughness: 0.8 }));
-    board.position.set(0, 1.95, 0.3); board.castShadow = true; g.add(board);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 1.85), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
-    sign.position.set(0, 1.95, 0.24); sign.rotation.y = Math.PI; g.add(sign);
-    bridgeGroup.add(g);
-  }
-
+  // The span is fully open: the far end crosses onto the Northwood waterfront.
   // -------------------------------------------------------------------------
   // Promenade balustrade, benches, lamps, trees, kiosk, cart
   // -------------------------------------------------------------------------
@@ -863,9 +872,9 @@ export function createWorld(scene, renderer) {
   addBench(-59.5, 22, Math.PI / 2);
 
   const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffe4b0, emissive: 0xffc77a, emissiveIntensity: 2.4, roughness: 0.4 });
-  function addLamp(x, z, lit = false) {
+  function addLamp(x, z, lit = false, yBase = 0.12) {
     const g = new THREE.Group();
-    g.position.set(x, 0.12, z);
+    g.position.set(x, yBase, z);
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.55, 8), ironMat);
     base.position.y = 0.275; base.castShadow = true; g.add(base);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 4.7, 8), ironMat);
@@ -931,9 +940,9 @@ export function createWorld(scene, renderer) {
     c.applyMatrix4(_tm);
     return c;
   }
-  function addTree(x, z, scale = 1, autumn = 0) {
+  function addTree(x, z, scale = 1, autumn = 0, yBase = 0.12) {
     const g = new THREE.Group();
-    g.position.set(x, 0.12, z);
+    g.position.set(x, yBase, z);
     g.rotation.y = rng() * Math.PI * 2;
 
     // soil bed with a stone kerb
@@ -1234,7 +1243,8 @@ export function createWorld(scene, renderer) {
     made++;
   }
   // low waterfront warehouses and docks
-  const lowRow = [-140, -112, -64, -38, -8, 34, 66, 100, 136, 170, 200];
+  // Keep the waterfront clear around the bridge landing and the Northwood district.
+  const lowRow = [-188, -152, 66, 100, 136, 170, 200];
   for (let i = 0; i < lowRow.length; i++) {
     const x = lowRow[i] + (rng() - 0.5) * 6;
     const w = 18 + rng() * 8, d = 13 + rng() * 5, h = 7 + rng() * 8;
@@ -1484,31 +1494,167 @@ export function createWorld(scene, renderer) {
   }
 
   // -------------------------------------------------------------------------
+  // Northwood waterfront — the district across the bridge (fully drivable / walkable)
+  // -------------------------------------------------------------------------
+  {
+    const F = WORLD.FAR;
+    const endB = bridgeSamples[bridgeSamples.length - 1];
+    // Paved ground matching the walkable far-shore rectangle.
+    const farGroundMat = new THREE.MeshStandardMaterial({ map: cloneTex(concreteTex, 26, 20), roughness: 0.93 });
+    const farGround = new THREE.Mesh(new THREE.PlaneGeometry(F.maxX - F.minX, F.maxZ - F.minZ), farGroundMat);
+    farGround.rotation.x = -Math.PI / 2;
+    farGround.position.set((F.minX + F.maxX) / 2, F.y + 0.004, (F.minZ + F.maxZ) / 2);
+    farGround.receiveShadow = true;
+    scene.add(farGround);
+
+    // Continuation of the bridge road inland.
+    const shoreLen = 96;
+    const shoreSamples = [];
+    for (let i = 0; i <= 28; i++) {
+      const k = i / 28;
+      shoreSamples.push({
+        x: endB.x + endB.tx * shoreLen * k, y: F.y, z: endB.z + endB.tz * shoreLen * k,
+        tx: endB.tx, tz: endB.tz, rx: endB.rx, rz: endB.rz, dist: shoreLen * k, u: k, i,
+      });
+    }
+    const shoreRoad = new THREE.Mesh(makeRibbonGeometry(shoreSamples, 0, 11.2, 0.018, 11.2), asphaltRibbonMat);
+    shoreRoad.receiveShadow = true; scene.add(shoreRoad);
+    for (const side of [-1, 1]) {
+      const sw = new THREE.Mesh(makeRibbonGeometry(shoreSamples, side * 7.0, 2.8, 0.055, 2.8), concreteSideMat);
+      sw.receiveShadow = true; scene.add(sw);
+      const curb = new THREE.Mesh(makeRibbonGeometry(shoreSamples, side * 5.68, 0.24, 0.085, 2), stonePlainMat);
+      scene.add(curb);
+      const edge = new THREE.Mesh(makeRibbonGeometry(shoreSamples, side * 5.1, 0.1, 0.036, 2), whiteLineMat);
+      scene.add(edge);
+      const center = new THREE.Mesh(makeRibbonGeometry(shoreSamples, side * 0.17, 0.11, 0.036, 2), yellowLineMat);
+      scene.add(center);
+    }
+    // T-junction plaza where the road ends.
+    const plazaMat = new THREE.MeshStandardMaterial({ map: cloneTex(asphaltTex, 6, 3), roughness: 0.9, color: 0xb4b4b4 });
+    const plaza = new THREE.Mesh(new THREE.PlaneGeometry(34, 13), plazaMat);
+    plaza.rotation.x = -Math.PI / 2;
+    plaza.rotation.z = -Math.atan2(endB.tx, -endB.tz);
+    plaza.position.set(endB.x + endB.tx * (shoreLen + 2), F.y + 0.024, endB.z + endB.tz * (shoreLen + 2));
+    plaza.receiveShadow = true; scene.add(plaza);
+
+    // Stone sea wall along the water's edge (leaving the bridge approach open).
+    for (const [x0, x1] of [[F.minX, -31], [-7, F.maxX]]) {
+      const len = x1 - x0;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(len, 1.08, 0.6), stoneMat);
+      wall.position.set((x0 + x1) / 2, F.y + 0.54, F.maxZ + 0.25);
+      wall.castShadow = true; wall.receiveShadow = true; scene.add(wall);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.16, 0.78), stonePlainMat);
+      cap.position.set((x0 + x1) / 2, F.y + 1.12, F.maxZ + 0.25); scene.add(cap);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.3), stonePlainMat);
+      rail.position.set((x0 + x1) / 2, F.y + 1.42, F.maxZ + 0.25); rail.castShadow = true; scene.add(rail);
+    }
+
+    // Buildings of Northwood.
+    B(-56, -290, 22, 20, 22, 'brickRed', { sign: 'NORTHWOOD DELI', face: 'east', signColor: 0x2b6b55, waterTower: true });
+    B(-70, -316, 24, 26, 34, 'glassBlue', { face: 'east' });
+    B(-88, -348, 24, 28, 26, 'brickRed', { sign: 'MOTEL', face: 'east', signColor: 0x7d2b2b, waterTower: true });
+    B(-84, -386, 28, 26, 34, 'decoDark', {});
+    B(-116, -372, 22, 26, 28, 'brickBrown', { waterTower: true });
+    B(-110, -316, 22, 24, 22, 'beige', {});
+    B(-14, -312, 22, 26, 26, 'beige', { sign: 'HOTEL', face: 'west', signColor: 0x7d2b2b, waterTower: true });
+    B(-30, -338, 24, 26, 34, 'glassBlue', {});
+    B(-46, -364, 22, 24, 22, 'brickRed', { sign: 'DINER', face: 'west', signColor: 0xb03a2e });
+    B(4, -348, 20, 24, 20, 'gray', { face: 'west' });
+    B(18, -382, 22, 26, 30, 'brickBrown', { waterTower: true });
+    B(-10, -392, 22, 24, 24, 'beige', { face: 'west' });
+
+    // Lamps along the far road.
+    for (let k = 0.14; k <= 0.95; k += 0.2) {
+      const px = endB.x + endB.tx * shoreLen * k, pz = endB.z + endB.tz * shoreLen * k;
+      addLamp(px + endB.rx * 7.6, pz + endB.rz * 7.6, false, F.y + 0.02);
+      addLamp(px - endB.rx * 7.6, pz - endB.rz * 7.6, true, F.y + 0.02);
+    }
+    // Trees in the district.
+    addTree(-38, -302, 1.0, 1, F.y + 0.02);
+    addTree(-100, -292, 1.1, 0, F.y + 0.02);
+    addTree(-8, -372, 1.05, 1, F.y + 0.02);
+    addTree(28, -358, 1.0, 0, F.y + 0.02);
+    addTree(-60, -392, 1.1, 1, F.y + 0.02);
+
+    // Welcome gateway sign at the far bridge landing.
+    {
+      const g = new THREE.Group();
+      const bx = endB.x + endB.tx * 4.5, bz = endB.z + endB.tz * 4.5;
+      g.position.set(bx + endB.rx * 9.4, F.y, bz + endB.rz * 9.4);
+      g.rotation.y = Math.atan2(endB.tx, endB.tz);
+      for (const sx of [-2.6, 2.6]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 0.4), stoneMat);
+        post.position.set(sx, 2.6, 0); post.castShadow = true; g.add(post);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), stonePlainMat);
+        cap.position.set(sx, 5.35, 0); g.add(cap);
+      }
+      const tex = makeSignTexture('NORTHWOOD', { bg: '#1c2b24', fg: '#f2e2bd', accent: '#e0b04c', border: '#e0b04c', sub: 'WELCOME TO THE WATERFRONT', w: 1024, h: 256 });
+      const board = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.7, 0.16), new THREE.MeshStandardMaterial({ color: 0x24332b, roughness: 0.8 }));
+      board.position.set(0, 4.35, 0); board.castShadow = true; g.add(board);
+      for (const dir of [-1, 1]) {
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 1.5), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+        face.position.set(0, 4.35, dir * 0.09); face.rotation.y = dir < 0 ? Math.PI : 0; g.add(face);
+      }
+      scene.add(g);
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Movement / collision helpers
   // -------------------------------------------------------------------------
+  // Project a point onto the bridge spline, interpolating position/height between samples so
+  // vehicles glide smoothly up and down the deck without stair-step bumps.
   function nearestBridge(x, z) {
     let best = null, bestD = Infinity;
-    for (let i = 0; i < bridgeSamples.length; i++) {
-      const s = bridgeSamples[i];
-      const dx = x - s.x, dz = z - s.z;
-      const d = dx * dx + dz * dz;
-      if (d < bestD) {
-        bestD = d;
-        const lateral = dx * s.rx + dz * s.rz;
-        const along = dx * s.tx + dz * s.tz;
-        best = { index: i, distSq: d, dist: Math.sqrt(d), lateral, along, sample: s };
+    for (let i = 0; i < bridgeSamples.length - 1; i++) {
+      const a = bridgeSamples[i], b = bridgeSamples[i + 1];
+      const abx = b.x - a.x, abz = b.z - a.z;
+      const len2 = abx * abx + abz * abz || 1;
+      const k = clamp(((x - a.x) * abx + (z - a.z) * abz) / len2, 0, 1);
+      const px = a.x + abx * k, pz = a.z + abz * k;
+      const dx = x - px, dz = z - pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD) {
+        bestD = d2;
+        let tx = lerp(a.tx, b.tx, k), tz = lerp(a.tz, b.tz, k);
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl; tz /= tl;
+        const rx = -tz, rz = tx;
+        const y = lerp(a.y, b.y, k);
+        const lateral = dx * rx + dz * rz;
+        const along = dx * tx + dz * tz;
+        best = {
+          index: i, distSq: d2, dist: Math.sqrt(d2), lateral, along, y,
+          sample: { ...a, x: px, y, z: pz, tx, tz, rx, rz, u: lerp(a.u, b.u, k), i },
+        };
       }
     }
     return best;
   }
 
+  function inFarShore(x, z) {
+    const F = WORLD.FAR;
+    return x > F.minX && x < F.maxX && z > F.minZ && z < F.maxZ;
+  }
+
+  function bridgeY(x, z) {
+    if (z > -46) return null;
+    const nb = nearestBridge(x, z);
+    if (!nb || nb.distSq > (WORLD.BRIDGE_HALF + 1.0) * (WORLD.BRIDGE_HALF + 1.0)) return null;
+    // Points past the far end of the spline belong to the far shore, not the deck.
+    const atFarEnd = nb.index >= bridgeSamples.length - 2;
+    if (atFarEnd && nb.along > 0.2) return null;
+    return nb;
+  }
+
   function groundHeightAt(x, z) {
     if (z < -46) {
-      const nb = nearestBridge(x, z);
-      if (nb && nb.distSq < (WORLD.BRIDGE_HALF + 1.0) * (WORLD.BRIDGE_HALF + 1.0) && z < -51.5) {
+      const nb = bridgeY(x, z);
+      if (nb && z < -51.5) {
         // sidewalks sit a curb-height above the road deck
-        return nb.sample.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
+        return nb.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
       }
+      if (z < WORLD.FAR.maxZ) return WORLD.FAR.y;
     }
     if (x >= WORLD.PROM_X0 - 0.3 && x <= WORLD.PROM_X1 + 0.3 && z >= WORLD.PROM_Z0 - 0.3 && z <= WORLD.PROM_Z1 + 0.3) return 0.12;
     return 0.04;
@@ -1516,31 +1662,44 @@ export function createWorld(scene, renderer) {
 
   function onBridge(x, z) {
     if (z > -50) return null;
-    const nb = nearestBridge(x, z);
+    const nb = bridgeY(x, z);
     if (nb && nb.dist < WORLD.BRIDGE_HALF) return nb;
     return null;
   }
 
-  // Keep an entity inside walkable land / bridge corridor. Returns collision info.
+  // Keep an entity inside walkable land / bridge corridor / far shore. Returns collision info.
   function constrainToWalkable(pos, radius = 0.45) {
     const hit = { hit: false, nx: 0, nz: 0 };
+    const F = WORLD.FAR;
+    // Far shore (Northwood waterfront): bounded by a soft sea-wall rectangle.
+    if (pos.z < F.maxZ) {
+      if (pos.x < F.minX + radius) { pos.x = F.minX + radius; hit.hit = true; hit.nx = 1; hit.nz = 0; }
+      if (pos.x > F.maxX - radius) { pos.x = F.maxX - radius; hit.hit = true; hit.nx = -1; hit.nz = 0; }
+      if (pos.z < F.minZ + radius) { pos.z = F.minZ + radius; hit.hit = true; hit.nx = 0; hit.nz = 1; }
+      // Only clamp the north edge (toward the water gap) when off the bridge approach.
+      const nbF = nearestBridge(pos.x, pos.z);
+      if (pos.z > F.maxZ - radius && nbF.dist > WORLD.BRIDGE_HALF + 0.5) {
+        pos.z = F.maxZ - radius; hit.hit = true; hit.nx = 0; hit.nz = -1;
+      } else if (pos.z > F.maxZ - radius && Math.abs(nbF.lateral) > WORLD.BRIDGE_HALF - 0.75 - radius * 0.35) {
+        // On the final approach: stay inside the bridge corridor.
+        const limit = WORLD.BRIDGE_HALF - 0.75 - radius * 0.35;
+        if (Math.abs(nbF.lateral) > limit) {
+          const excess = nbF.lateral - Math.sign(nbF.lateral) * limit;
+          pos.x -= nbF.sample.rx * excess; pos.z -= nbF.sample.rz * excess;
+          hit.hit = true; hit.nx = -Math.sign(nbF.lateral) * nbF.sample.rx; hit.nz = -Math.sign(nbF.lateral) * nbF.sample.rz;
+        }
+      }
+      return hit;
+    }
     const nb = nearestBridge(pos.x, pos.z);
     if (pos.z < -50.5 && nb.dist < WORLD.BRIDGE_HALF + 0.5) {
-      // On the bridge: clamp to corridor
+      // On the bridge: clamp to corridor (the whole span is open).
       const limit = WORLD.BRIDGE_HALF - 0.75 - radius * 0.35;
       if (Math.abs(nb.lateral) > limit) {
         const excess = nb.lateral - Math.sign(nb.lateral) * limit;
         pos.x -= nb.sample.rx * excess;
         pos.z -= nb.sample.rz * excess;
         hit.hit = true; hit.nx = -Math.sign(nb.lateral) * nb.sample.rx; hit.nz = -Math.sign(nb.lateral) * nb.sample.rz;
-      }
-      // The far end is barricaded: stop short of the road-closed line.
-      const endS = bridgeSamples[BRIDGE_BLOCK_INDEX];
-      const past = (pos.x - endS.x) * endS.tx + (pos.z - endS.z) * endS.tz;
-      if (past > -1.1) {
-        const push = past + 1.1;
-        pos.x -= endS.tx * push; pos.z -= endS.tz * push;
-        hit.hit = true; hit.nx = -endS.tx; hit.nz = -endS.tz;
       }
       return hit;
     }
@@ -1621,8 +1780,6 @@ export function createWorld(scene, renderer) {
     }
     trafficSamples.total = d;
   }
-  // Normalised position of the far-end barricade along the combined traffic path.
-  const bridgeGateT = trafficSamples[roadSamples.length + BRIDGE_BLOCK_INDEX - 2].cdist / trafficSamples.total;
   function sampleTrafficAt(t) {
     const total = trafficSamples.total;
     const target = clamp(t, 0, 1) * total;
@@ -1667,6 +1824,6 @@ export function createWorld(scene, renderer) {
   return {
     colliders, roadSamples, bridgeSamples, trafficSamples, sampleTrafficAt, groundHeightAt, nearestBridge, onBridge,
     constrainToWalkable, resolveColliders, isBlocked, update, sun, sunOffset, checkerTex, stoneMat, stonePlainMat, ironMat,
-    makeSignTexture, makeTransparentTextTexture, darkSteelMat, bridgeGateT,
+    makeSignTexture, makeTransparentTextTexture, darkSteelMat,
   };
 }

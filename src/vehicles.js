@@ -182,19 +182,180 @@ function buildCarMesh(type, color) {
   // side mirrors
   for (const side of [-1, 1]) addBox(tilt, 0.16, 0.09, 0.1, paint, side * (W / 2 + 0.08), 0.98, -0.86, {});
 
+  // ---------------------------------------------------------------------------
+  // Animated body parts: two front doors, hood (with engine bay) and trunk.
+  // Front of the car is local -Z. Hinges sit at the front edge of each door,
+  // the cowl end of the hood and the cabin end of the trunk lid.
+  // ---------------------------------------------------------------------------
+  const cfg = type === 'sports' ? {
+    doorFront: -0.78, doorRear: 0.46, doorBottom: 0.28, doorTop: 0.94, windowTop: 1.21,
+    hoodCowl: -1.24, hoodFront: -2.14, hoodHingeY: 0.93, hoodDrop: 0.07, hoodW: W * 0.78,
+    trunkFront: 1.32, trunkRear: 2.14, trunkHingeY: 0.98, trunkDrop: 0.075, trunkW: W * 0.76,
+  } : type === 'suv' ? {
+    doorFront: -1.16, doorRear: -0.18, doorBottom: 0.38, doorTop: 1.16, windowTop: 1.68,
+    hoodCowl: -1.99, hoodFront: -2.34, hoodHingeY: 1.135, hoodDrop: 0.045, hoodW: W * 0.82,
+    trunkFront: 1.38, trunkRear: 2.30, trunkHingeY: 1.16, trunkDrop: 0.035, trunkW: W * 0.82,
+  } : {
+    doorFront: -0.86, doorRear: 0.10, doorBottom: 0.31, doorTop: 1.00, windowTop: 1.42,
+    hoodCowl: -1.38, hoodFront: -2.22, hoodHingeY: 0.985, hoodDrop: 0.075, hoodW: W * 0.80,
+    trunkFront: 1.38, trunkRear: 2.22, trunkHingeY: 1.055, trunkDrop: 0.105, trunkW: W * 0.78,
+  };
+
+  const bayMat = new THREE.MeshStandardMaterial({ color: 0x111416, roughness: 0.92, metalness: 0.15 });
+  const engineMat = new THREE.MeshStandardMaterial({ color: 0x33383d, roughness: 0.55, metalness: 0.65 });
+  const engineCoverMat = new THREE.MeshStandardMaterial({ color: type === 'sports' ? 0x8f2620 : 0x7c8389, roughness: 0.42, metalness: 0.55 });
+  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x151617, roughness: 0.95 });
+  const batteryMat = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.74, metalness: 0.2 });
+  const coolantMat = new THREE.MeshStandardMaterial({ color: 0x9bbfca, roughness: 0.35, metalness: 0.15, transparent: true, opacity: 0.85 });
+  const canvasMat = new THREE.MeshStandardMaterial({ color: 0x4b4a35, roughness: 0.95 });
+
+  const parts = { doors: { left: null, right: null }, hood: null, trunk: null };
+
+  // Doors (driver on the left, passenger on the right)
+  {
+    const doorLen = cfg.doorRear - cfg.doorFront;
+    const panelH = cfg.doorTop - cfg.doorBottom;
+    const winH = Math.max(0.12, cfg.windowTop - cfg.doorTop);
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * (W / 2 + 0.04), cfg.doorBottom, cfg.doorFront);
+      tilt.add(pivot);
+      // painted outer skin and dark inner card
+      addBox(pivot, 0.03, panelH, doorLen, paint, side * 0.006, panelH / 2, doorLen / 2, {});
+      addBox(pivot, 0.01, panelH * 0.82, doorLen * 0.84, trim, -side * 0.002, panelH * 0.52, doorLen * 0.5, { castShadow: false });
+      // lower body moulding + beltline strip
+      addBox(pivot, 0.032, 0.04, doorLen * 0.94, paintDark, side * 0.012, panelH * 0.28, doorLen * 0.5, { castShadow: false });
+      addBox(pivot, 0.036, 0.032, doorLen, trim, side * 0.008, panelH - 0.016, doorLen / 2, { castShadow: false });
+      // side window pane (leans inward toward the cabin roof)
+      const pane = addBox(pivot, 0.022, winH, doorLen * 0.78, glass, -side * 0.072, panelH + winH / 2, doorLen * 0.48, { castShadow: false });
+      pane.rotation.z = side * 0.2;
+      // door handle
+      addBox(pivot, 0.026, 0.038, 0.16, chrome, side * 0.028, panelH * 0.72, doorLen * 0.78, { castShadow: false });
+      // small red marker at the trailing edge
+      addBox(pivot, 0.03, 0.03, 0.05, tailMat, side * 0.018, panelH * 0.76, doorLen * 0.97, { castShadow: false });
+      parts.doors[side < 0 ? 'left' : 'right'] = {
+        pivot, axis: 'y', closedRot: 0, openRot: side * 1.08, angle: 0, target: 0, speed: 3.4,
+      };
+    }
+  }
+
+  // Hood + detailed engine bay underneath
+  {
+    const hoodLen = cfg.hoodCowl - cfg.hoodFront;
+    const baseRot = -Math.atan2(cfg.hoodDrop, hoodLen);
+    const hoodPivot = new THREE.Group();
+    hoodPivot.position.set(0, cfg.hoodHingeY, cfg.hoodCowl);
+    hoodPivot.rotation.x = baseRot;
+    tilt.add(hoodPivot);
+    addBox(hoodPivot, cfg.hoodW, 0.032, hoodLen, paint, 0, 0, -hoodLen / 2, {});
+    // under-hood insulation pad
+    addBox(hoodPivot, cfg.hoodW * 0.8, 0.008, hoodLen * 0.72, trim, 0, -0.018, -hoodLen / 2, { castShadow: false });
+    // twin character creases on top of the hood
+    for (const sx of [-1, 1]) {
+      addBox(hoodPivot, 0.022, 0.008, hoodLen * 0.84, paintDark, sx * cfg.hoodW * 0.25, 0.019, -hoodLen / 2, { castShadow: false });
+    }
+    // bonnet catch
+    addBox(hoodPivot, 0.05, 0.02, 0.05, chrome, 0, 0.006, -hoodLen + 0.03, { castShadow: false });
+    parts.hood = { pivot: hoodPivot, axis: 'x', closedRot: baseRot, openRot: baseRot + 0.98, angle: 0, target: 0, speed: 2.7 };
+
+    const bay = new THREE.Group();
+    bay.position.set(0, cfg.hoodHingeY - 0.038, cfg.hoodCowl);
+    bay.rotation.x = baseRot;
+    tilt.add(bay);
+    const bayW = cfg.hoodW * 0.82;
+    const bayLen = hoodLen * 0.82;
+    const midZ = -hoodLen * 0.47;
+    addBox(bay, bayW, 0.008, bayLen, bayMat, 0, 0, midZ, { castShadow: false });
+    // engine block, cylinder head cover, intake runners
+    addBox(bay, bayW * 0.42, 0.014, bayLen * 0.38, engineMat, 0, 0.007, midZ, { castShadow: false });
+    addBox(bay, bayW * 0.38, 0.008, bayLen * 0.32, engineCoverMat, 0, 0.018, midZ, { castShadow: false });
+    addBox(bay, bayW * 0.06, 0.01, bayLen * 0.34, chrome, -bayW * 0.12, 0.02, midZ, { castShadow: false });
+    addBox(bay, bayW * 0.06, 0.01, bayLen * 0.34, chrome, bayW * 0.12, 0.02, midZ, { castShadow: false });
+    // round air filter / oil cap
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 12), chrome);
+    cap.position.set(bayW * 0.15, 0.024, midZ + bayLen * 0.13); bay.add(cap);
+    // battery with terminals
+    addBox(bay, bayW * 0.2, 0.017, bayLen * 0.18, batteryMat, bayW * 0.35, 0.009, midZ + bayLen * 0.18, { castShadow: false });
+    addBox(bay, 0.03, 0.006, 0.03, engineCoverMat, bayW * 0.31, 0.02, midZ + bayLen * 0.14, { castShadow: false });
+    addBox(bay, 0.03, 0.006, 0.03, chrome, bayW * 0.39, 0.02, midZ + bayLen * 0.14, { castShadow: false });
+    // coolant reservoir
+    addBox(bay, bayW * 0.18, 0.015, bayLen * 0.15, coolantMat, -bayW * 0.36, 0.008, midZ + bayLen * 0.2, { castShadow: false });
+    // fuse box
+    addBox(bay, bayW * 0.15, 0.012, bayLen * 0.12, trim, bayW * 0.36, 0.006, midZ - bayLen * 0.18, { castShadow: false });
+    // radiator support at the front
+    addBox(bay, bayW * 0.9, 0.014, 0.045, engineMat, 0, 0.008, midZ - bayLen * 0.48, { castShadow: false });
+  }
+
+  // Trunk lid + cargo compartment underneath
+  {
+    const trunkLen = cfg.trunkRear - cfg.trunkFront;
+    const baseRot = Math.atan2(cfg.trunkDrop, trunkLen);
+    const trunkPivot = new THREE.Group();
+    trunkPivot.position.set(0, cfg.trunkHingeY, cfg.trunkFront);
+    trunkPivot.rotation.x = baseRot;
+    tilt.add(trunkPivot);
+    addBox(trunkPivot, cfg.trunkW, 0.032, trunkLen, paint, 0, 0, trunkLen / 2, {});
+    addBox(trunkPivot, cfg.trunkW * 0.8, 0.008, trunkLen * 0.72, trim, 0, -0.018, trunkLen / 2, { castShadow: false });
+    for (const sx of [-1, 1]) {
+      addBox(trunkPivot, 0.022, 0.008, trunkLen * 0.8, paintDark, sx * cfg.trunkW * 0.24, 0.019, trunkLen / 2, { castShadow: false });
+    }
+    // little chrome trunk handle / badge
+    addBox(trunkPivot, 0.34, 0.03, 0.03, chrome, 0, 0.005, trunkLen - 0.06, { castShadow: false });
+    parts.trunk = { pivot: trunkPivot, axis: 'x', closedRot: baseRot, openRot: baseRot - 1.02, angle: 0, target: 0, speed: 2.7 };
+
+    const bay = new THREE.Group();
+    bay.position.set(0, cfg.trunkHingeY - 0.038, cfg.trunkFront);
+    bay.rotation.x = baseRot;
+    tilt.add(bay);
+    const tW = cfg.trunkW * 0.84;
+    const tLen = trunkLen * 0.82;
+    const midZ = trunkLen * 0.48;
+    addBox(bay, tW, 0.008, tLen, bayMat, 0, 0, midZ, { castShadow: false });
+    // spare wheel laid flat
+    const spareR = Math.min(tW * 0.22, 0.3);
+    const spare = new THREE.Mesh(new THREE.CylinderGeometry(spareR, spareR, 0.012, 18), rubberMat);
+    spare.position.set(-tW * 0.24, 0.009, midZ + tLen * 0.03); bay.add(spare);
+    const spareHub = new THREE.Mesh(new THREE.CylinderGeometry(spareR * 0.48, spareR * 0.48, 0.016, 12), hubMat);
+    spareHub.position.copy(spare.position); spareHub.position.y += 0.001; bay.add(spareHub);
+    // canvas duffel bag + straps
+    addBox(bay, tW * 0.38, 0.018, tLen * 0.34, canvasMat, tW * 0.22, 0.009, midZ, { castShadow: false });
+    addBox(bay, tW * 0.4, 0.006, 0.035, trim, tW * 0.22, 0.019, midZ - tLen * 0.08, { castShadow: false });
+    addBox(bay, tW * 0.4, 0.006, 0.035, trim, tW * 0.22, 0.019, midZ + tLen * 0.08, { castShadow: false });
+    // red roadside toolkit
+    addBox(bay, tW * 0.16, 0.016, tLen * 0.14, engineCoverMat, tW * 0.24, 0.008, midZ - tLen * 0.28, { castShadow: false });
+  }
+
+  // Extra small details shared by every model: wipers, fuel flap, front plate,
+  // roof aerial (non-police), side sill trim.
+  {
+    const wiperZ = cfg.hoodCowl - 0.04;
+    const wiperY = cfg.hoodHingeY - 0.005;
+    for (const sx of [-0.2, 0.22]) {
+      addBox(tilt, 0.52, 0.014, 0.02, trim, sx, wiperY, wiperZ, { rot: [0.3, 0, sx < 0 ? -0.08 : 0.08], castShadow: false });
+    }
+    // fuel filler flap on the rear right quarter
+    addBox(tilt, 0.02, 0.13, 0.16, paintDark, (W / 2 + 0.042), cfg.doorTop - 0.16, cfg.trunkFront - 0.18, { castShadow: false });
+    // front license plate
+    addBox(tilt, 0.46, 0.13, 0.025, new THREE.MeshStandardMaterial({ color: 0xe6d8ad, roughness: 0.6 }), 0, 0.5, -L / 2 - 0.10, { castShadow: false });
+    if (type !== 'police' && type !== 'sports') {
+      const aerial = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.62, 5), trim);
+      aerial.position.set(0.48, roof.y + 0.34, roof.z0 + roof.len * 0.42); tilt.add(aerial);
+    }
+  }
+
   const lights = { red: null, blue: null, white: null };
   const extras = {};
 
   if (type === 'police') {
     const stripeMat = new THREE.MeshStandardMaterial({ color: 0x1c2c4c, roughness: 0.45, metalness: 0.3 });
     for (const side of [-1, 1]) {
-      addBox(tilt, 0.03, 0.18, L * 0.74, stripeMat, side * (W / 2 + 0.005), 0.64, 0.08, { castShadow: false });
-      addBox(tilt, 0.035, 0.05, L * 0.74, new THREE.MeshStandardMaterial({ color: 0xb58b2a, roughness: 0.45, metalness: 0.4 }), side * (W / 2 + 0.007), 0.56, 0.08, { castShadow: false });
+      addBox(tilt, 0.012, 0.18, L * 0.74, stripeMat, side * (W / 2 + 0.037), 0.64, 0.08, { castShadow: false });
+      addBox(tilt, 0.012, 0.05, L * 0.74, new THREE.MeshStandardMaterial({ color: 0xb58b2a, roughness: 0.45, metalness: 0.4 }), side * (W / 2 + 0.039), 0.56, 0.08, { castShadow: false });
     }
     const lcpdTex = makeTransparentTextTexture('LCPD', { color: '#1b2a47', sub: 'LIBERTY CITY POLICE', w: 640, h: 220 });
     for (const side of [-1, 1]) {
       const decal = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.43), new THREE.MeshBasicMaterial({ map: lcpdTex, transparent: true, depthWrite: false, toneMapped: false }));
-      decal.position.set(side * (W / 2 + 0.026), 0.79, 0.02);
+      decal.position.set(side * (W / 2 + 0.041), 0.79, 0.72);
       decal.rotation.y = side * Math.PI / 2;
       tilt.add(decal);
     }
@@ -223,7 +384,7 @@ function buildCarMesh(type, color) {
     const checkerTex = makeCheckerTexture();
     for (const side of [-1, 1]) {
       const stripe = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.72, 0.15), new THREE.MeshStandardMaterial({ map: checkerTex, roughness: 0.6 }));
-      stripe.position.set(side * (W / 2 + 0.021), 0.63, 0.05);
+      stripe.position.set(side * (W / 2 + 0.039), 0.63, 0.05);
       stripe.rotation.y = side * Math.PI / 2;
       tilt.add(stripe);
     }
@@ -240,7 +401,7 @@ function buildCarMesh(type, color) {
     const medTex = makeTransparentTextTexture('2T41', { color: '#1b1b1b', font: '900 86px "Barlow Condensed", Arial, sans-serif', w: 256, h: 128 });
     for (const side of [-1, 1]) {
       const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.21), new THREE.MeshBasicMaterial({ map: medTex, transparent: true, depthWrite: false, toneMapped: false }));
-      decal.position.set(side * (W / 2 + 0.022), 0.8, -1.3);
+      decal.position.set(side * (W / 2 + 0.040), 0.8, -1.3);
       decal.rotation.y = side * Math.PI / 2;
       tilt.add(decal);
     }
@@ -250,15 +411,15 @@ function buildCarMesh(type, color) {
     // rear spoiler
     for (const sx of [-0.6, 0.6]) addBox(tilt, 0.08, 0.22, 0.16, trim, sx, 1.0, half - 0.3, {});
     addBox(tilt, 1.62, 0.07, 0.34, paintDark, 0, 1.13, half - 0.28, {});
-    // hood vents
-    for (const sx of [-0.32, 0.32]) addBox(tilt, 0.28, 0.025, 0.42, trim, sx, 0.81, -1.28, { rot: [-0.06, 0, 0], castShadow: false });
+    // hood vents travel with the opening hood
+    for (const sx of [-0.32, 0.32]) addBox(parts.hood.pivot, 0.28, 0.025, 0.42, trim, sx, 0.024, -0.54, { rot: [-0.06, 0, 0], castShadow: false });
   }
 
   if (type === 'suv') {
     for (const sx of [-0.58, 0.58]) addBox(tilt, 0.08, 0.16, 0.2, trim, sx, 0.95, -half + 0.12, {});
   }
 
-  return { root, tilt, wheels, lights, spec, extras };
+  return { root, tilt, wheels, lights, spec, extras, parts };
 }
 
 export function createVehicle(scene, world, type = 'sedan', opts = {}) {
@@ -269,6 +430,7 @@ export function createVehicle(scene, world, type = 'sedan', opts = {}) {
   scene.add(root);
   const v = {
     type, name: opts.name || spec.name, color, spec, root, tilt: built.tilt, wheels: built.wheels, lights: built.lights, extras: built.extras,
+    parts: built.parts, lastDoorSide: 'left',
     pos: new THREE.Vector3(opts.x || 0, 0.04, opts.z || 0), heading: opts.heading || 0, vel: new THREE.Vector3(), speed: 0,
     steering: 0, steerVisual: 0, radius: spec.radius, health: 100, maxHealth: 100, isPolice: type === 'police',
     isPlayer: false, sirenOn: false, ai: null, stunned: 0, impact: 0, wheelSpin: 0, label: opts.label || spec.name,
@@ -276,6 +438,33 @@ export function createVehicle(scene, world, type = 'sedan', opts = {}) {
   };
   placeVehicle(v, opts.x || 0, opts.z || 0, opts.heading || 0, world);
   return v;
+}
+
+// Animated parts API ---------------------------------------------------------
+export function setVehiclePart(v, name, open) {
+  const p = v && v.parts && v.parts[name];
+  if (p) p.target = open ? 1 : 0;
+}
+
+export function setVehicleDoor(v, side, open) {
+  const doors = v && v.parts && v.parts.doors;
+  if (!doors) return;
+  const key = side === 'right' || side === 1 ? 'right' : 'left';
+  if (doors[key]) doors[key].target = open ? 1 : 0;
+}
+
+export function updateVehicleParts(v, dt) {
+  const parts = v && v.parts;
+  if (!parts) return;
+  for (const p of [parts.doors.left, parts.doors.right, parts.hood, parts.trunk]) {
+    if (!p || p.angle === p.target) continue;
+    const step = (p.speed || 3) * dt;
+    if (p.angle < p.target) p.angle = Math.min(p.target, p.angle + step);
+    else p.angle = Math.max(p.target, p.angle - step);
+    const t = p.angle;
+    const e = t * t * (3 - 2 * t);
+    p.pivot.rotation[p.axis] = p.closedRot + (p.openRot - p.closedRot) * e;
+  }
 }
 
 export function placeVehicle(v, x, z, heading, world) {
@@ -403,12 +592,10 @@ export function stepTrafficVehicle(v, dt, world) {
   const total = world.trafficSamples.total;
   const sgn = ai.dir;
   let t = ai.t + (sgn * ai.speed * dt) / total;
-  // Traffic turns around at the barricaded far end of the bridge.
-  const gateT = world.bridgeGateT ?? 0.96;
-  if (t > gateT) t = 0.02;
-  if (t < 0.015) t = gateT - 0.004;
-  ai.t = Math.min(t, gateT);
-  t = ai.t;
+  // Loop across the full route (city streets + open bridge).
+  if (t > 0.985) t = 0.02;
+  if (t < 0.015) t = 0.98;
+  ai.t = t;
   const s = world.sampleTrafficAt(t);
   const lane = ai.lane;
   const x = s.x + s.rx * lane, z = s.z + s.rz * lane;
