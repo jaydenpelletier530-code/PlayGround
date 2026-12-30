@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#77b9d1" />
+  <title>Blocadia — monde cubique</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game" aria-label="Jeu de construction en blocs">
+    <canvas id="world"></canvas>
+    <div class="vignette"></div>
+    <div id="hud" class="hidden">
+      <div class="topline"><div class="brand-mark">B<span>✦</span></div><div class="world-label"><b>VALLÉE DES PINS</b><small>MODE CRÉATIF · JOUR 01</small></div><div class="top-right"><span class="weather-icon">☀</span><span id="clock">09:42</span><button id="menuButton" class="icon-button" aria-label="Menu">Ⅱ</button></div></div>
+      <div class="crosshair"><i></i><i></i></div>
+      <div class="left-hud"><div class="mini-label">POSITION</div><div id="coordinates">0, 0, 0</div><div class="mini-label controls-label">SAC À DOS</div><div class="bag-hint">E <span>Inventaire</span></div></div>
+      <div id="targetName" class="target-name"></div>
+      <div class="hotbar-wrap"><div id="hotbar" class="hotbar"></div><div class="hotbar-caption">SÉLECTIONNE UN BLOC <span>1 — 8</span></div></div>
+      <div class="bottom-tip"><span class="mouse-icon">⌖</span> CLIC GAUCHE <b>miner</b><span class="tip-divider">·</span> CLIC DROIT <b>poser</b></div>
+      <div id="toast" class="toast"></div>
+    </div>
+    <section id="welcome" class="screen welcome-screen">
+      <div class="welcome-content">
+        <div class="eyebrow"><span class="sparkle">✦</span> UN PETIT MONDE À TOI</div>
+        <h1>Construis<br><span>sans limites.</span></h1>
+        <p>Explore une vallée vivante, récolte des blocs et imagine ton refuge. La seule règle : laisser parler ta créativité.</p>
+        <button id="playButton" class="primary-button">Entrer dans le monde <span>→</span></button>
+        <div class="saved-note"><span class="save-dot"></span> Monde sauvegardé automatiquement</div>
+      </div>
+      <div class="welcome-footer"><span>BLOCADIA <i>•</i> ÉDITION CRÉATIVE</span><span>UN MONDE GÉNÉRÉ POUR TOI</span></div>
+      <div class="welcome-card"><div class="card-icon">⌁</div><div><b>Explore à ton rythme</b><span>Un monde ouvert et paisible</span></div></div>
+    </section>
+    <section id="pause" class="screen pause-screen hidden">
+      <div class="pause-box"><div class="eyebrow"><span class="sparkle">✦</span> TA PARTIE EST EN PAUSE</div><h2>De retour bientôt ?</h2><p>Ton monde est sauvegardé. Reprends ton exploration quand tu veux.</p><button id="resumeButton" class="primary-button">Reprendre <span>→</span></button><button id="resetButton" class="text-button">Recommencer un nouveau monde</button></div>
+    </section>
+    <section id="inventory" class="screen inventory-screen hidden"><div class="inventory-panel"><div class="inventory-heading"><div><div class="eyebrow">TON ATELIER</div><h2>Inventaire</h2></div><button id="closeInventory" class="icon-button">✕</button></div><p>Choisis un bloc pour le placer dans ta main.</p><div id="inventoryGrid" class="inventory-grid"></div><div class="inventory-footer">Appuie sur <b>E</b> pour fermer</div></div></section>
+    <div id="mobileControls" class="mobile-controls hidden"><div class="dpad"><button data-move="forward">▲</button><div><button data-move="left">◀</button><button data-move="back">▼</button><button data-move="right">▶</button></div></div><div class="mobile-actions"><button id="mobileMine">⛏</button><button id="mobilePlace">＋</button><button id="mobileJump">↑</button></div></div>
+  </main>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
