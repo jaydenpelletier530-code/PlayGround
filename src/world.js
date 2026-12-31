@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import {
   makePaverTexture, makeAsphaltTexture, makeConcreteTexture, makeStoneTexture, makeGrassTexture,
   makeFacadeTexture, makeRoofMaterialColor, makeSignTexture, makeTransparentTextTexture,
@@ -185,94 +186,228 @@ export function createWorld(scene, renderer) {
   scene.add(sky);
 
   // -------------------------------------------------------------------------
-  // Water
+  // Water — planar-reflection ocean: layered wind-driven swell, rich analytic
+  // normal detail, Fresnel sky/scene reflection, backlit crest scatter, sun
+  // glitter, breaking whitecaps, lapping shore foam and horizon-matched haze.
   // -------------------------------------------------------------------------
-  const waterMat = new THREE.ShaderMaterial({
-    fog: false, toneMapped: false,
-    uniforms: { uTime: { value: 0 }, uSunDir: { value: sunVisualDir } },
+  const waterShader = {
+    name: 'ShoreLeaveWater',
+    uniforms: {
+      color: { value: null },
+      tDiffuse: { value: null },
+      textureMatrix: { value: null },
+      uTime: { value: 0 },
+      uSunDir: { value: sunVisualDir },
+      uDebug: { value: 0 },
+    },
     vertexShader: /* glsl */`
+      uniform mat4 textureMatrix;
+      uniform float uTime;
+      varying vec4 vReflectCoord;
       varying vec3 vWorld;
-      void main(){
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorld = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+      varying vec3 vFlatWorld;
+
+      // Long open-water swell for silhouettes; shading normals come from the
+      // fragment wave field so the surface reads as a moving body of water.
+      float swellDisp(vec2 p, float t) {
+        float d = 0.0;
+        d += sin(dot(p, vec2(0.040, 0.031)) + t * 0.52) * 0.150;
+        d += sin(dot(p, vec2(-0.063, 0.041)) + t * 0.74 + 1.7) * 0.105;
+        d += sin(dot(p, vec2(0.034, -0.079)) + t * 0.96 + 4.1) * 0.060;
+        d += sin(dot(p, vec2(0.108, 0.075)) + t * 1.28 + 2.3) * 0.026;
+        return d;
+      }
+
+      void main() {
+        vec4 basePos = modelMatrix * vec4(position, 1.0);
+        vec3 wp = basePos.xyz;
+        wp.y += swellDisp(wp.xz, uTime);
+        vWorld = wp;
+        vFlatWorld = basePos.xyz;
+        vReflectCoord = textureMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }`,
     fragmentShader: /* glsl */`
+      uniform sampler2D tDiffuse;
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform float uDebug;
+      varying vec4 vReflectCoord;
       varying vec3 vWorld;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p){
-        vec2 i = floor(p); vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      varying vec3 vFlatWorld;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
       }
-      // Sum of directional swell waves.
-      float waveH(vec2 p, float t){
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float fbm3(vec2 p) {
+        float v = 0.0, a = 0.55;
+        for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.03 + vec2(17.1, 9.3); a *= 0.5; }
+        return v;
+      }
+
+      // Multi-band wind sea: returns surface height + analytic normal slope.
+      // High frequencies fade with distance to avoid shimmer on the horizon.
+      float seaWaves(vec2 p, float t, float dist, out vec2 grad) {
+        vec2 w = p + 3.4 * vec2(sin(p.y * 0.038 + t * 0.19), cos(p.x * 0.034 - t * 0.16));
+        float gust = 0.66 + 0.56 * vnoise(p * 0.043 + vec2(t * 0.025, -t * 0.02));
+        grad = vec2(0.0);
         float h = 0.0;
-        h += sin(dot(p, vec2(0.11, 0.07)) + t * 0.85) * 0.50;
-        h += sin(dot(p, vec2(-0.09, 0.16)) + t * 1.05) * 0.32;
-        h += sin(dot(p, vec2(0.23, 0.19)) + t * 1.45) * 0.18;
-        h += sin(dot(p, vec2(-0.36, 0.28)) + t * 1.90) * 0.10;
-        h += sin(dot(p, vec2(0.61, -0.47)) + t * 2.60) * 0.05;
+        float fade, ph;
+        vec2 d;
+        #define WAVE(dx, dz, fr, sl, sp, off, ha) \
+          fade = 1.0 / (1.0 + dist * fr * 0.12); \
+          fade *= fade; \
+          d = normalize(vec2(dx, dz)); \
+          ph = dot(w, d) * fr + t * sp + off; \
+          grad += d * (cos(ph) * sl * gust * fade); \
+          h += sin(ph) * ha * fade;
+        WAVE(0.78, 0.63, 0.045, 0.050, 0.50, 0.0, 0.62)
+        WAVE(0.60, 0.80, 0.074, 0.042, 0.72, 1.3, 0.42)
+        WAVE(0.93, 0.36, 0.118, 0.036, 0.94, 3.1, 0.26)
+        WAVE(0.39, 0.92, 0.183, 0.030, 1.18, 5.2, 0.16)
+        WAVE(0.84, -0.54, 0.287, 0.024, 1.42, 2.4, 0.09)
+        WAVE(-0.34, 0.94, 0.463, 0.019, 1.72, 0.9, 0.05)
+        WAVE(0.72, 0.69, 0.771, 0.015, 2.05, 4.4, 0.03)
+        WAVE(0.45, -0.89, 1.270, 0.011, 2.55, 1.8, 0.018)
+        WAVE(0.88, 0.47, 2.110, 0.008, 3.30, 3.6, 0.010)
+        WAVE(0.20, 0.98, 3.420, 0.006, 4.10, 5.0, 0.006)
+        #undef WAVE
         return h;
       }
-      float ripple(vec2 p, float t){
-        return sin(dot(p, vec2(2.3, 1.7)) + t * 3.1) * 0.5 + sin(dot(p, vec2(-1.9, 2.6)) - t * 2.7) * 0.5;
+
+      // Approximate shoreline distance (water outside both land masses).
+      float sdBox(vec2 p, vec2 c, vec2 b) {
+        vec2 d = abs(p - c) - b;
+        return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
       }
-      void main(){
-        vec2 p = vWorld.xz;
+      float landDistance(vec2 p) {
+        float mainLand = sdBox(p, vec2(91.0, 86.5), vec2(155.0, 141.5));
+        float northwood = sdBox(p, vec2(-44.0, -341.0), vec2(88.0, 71.0));
+        return min(mainLand, northwood);
+      }
+
+      void main() {
+        vec2 p = vFlatWorld.xz;
         float t = uTime;
-        float e = 0.35;
-        float h0 = waveH(p, t);
-        float hx = waveH(p + vec2(e, 0.0), t);
-        float hz = waveH(p + vec2(0.0, e), t);
-        float rx = ripple(p * 1.4 + vec2(t * 0.4, 0.0), t);
-        float rz = ripple(p * 1.4 + vec2(3.1, 1.7 - t * 0.3), t);
-        vec3 n = normalize(vec3((h0 - hx) * 0.55 + rx * 0.035, 1.0, (h0 - hz) * 0.55 + rz * 0.035));
-        vec3 viewDir = normalize(cameraPosition - vWorld);
-        float ndv = max(dot(n, viewDir), 0.0);
-        float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
-
-        // Reflected golden-hour sky
-        vec3 r = reflect(-viewDir, n);
-        r.y = max(r.y, 0.02);
+        vec3 toCam = cameraPosition - vWorld;
+        float dist = length(toCam);
+        vec3 vdir = toCam / max(dist, 0.0001);
         vec3 sdir = normalize(uSunDir);
-        vec3 zen = vec3(0.20, 0.42, 0.68);
-        vec3 mid = vec3(0.50, 0.67, 0.84);
-        vec3 hor = vec3(1.00, 0.80, 0.58);
-        float rh = clamp(r.y, 0.0, 1.0);
-        vec3 skyRef = mix(hor, mid, smoothstep(0.0, 0.16, rh));
-        skyRef = mix(skyRef, zen, smoothstep(0.14, 0.70, rh));
-        float sunAmt = max(dot(r, sdir), 0.0);
-        skyRef += vec3(1.0, 0.72, 0.42) * pow(sunAmt, 8.0) * 0.55;
 
-        // Water body: dark depths with lighter crests and warm backlit scatter
-        vec3 deep = vec3(0.030, 0.11, 0.16);
-        vec3 shallow = vec3(0.075, 0.24, 0.26);
-        vec3 body = mix(deep, shallow, clamp(h0 * 0.35 + 0.5, 0.0, 1.0));
-        body += vec3(0.18, 0.12, 0.05) * pow(max(dot(viewDir, -sdir) * 0.5 + 0.5, 0.0), 3.0) * clamp(h0 * 0.5 + 0.4, 0.0, 1.0);
+        // --- Surface normal from multi-scale wave field + fine capillary ripples
+        vec2 g;
+        float h = seaWaves(p, t, dist, g);
+        float microFade = 1.0 / (1.0 + dist * 0.055);
+        vec2 micro = vec2(
+          cos(dot(p, vec2(3.10, 1.70)) + t * 3.7) + 0.55 * cos(dot(p, vec2(-2.30, 3.40)) - t * 3.1),
+          cos(dot(p, vec2(-2.10, 3.30)) - t * 3.3) + 0.55 * cos(dot(p, vec2(3.50, -2.40)) + t * 3.9)
+        ) * 0.014 * microFade;
+        vec2 wind = normalize(vec2(0.78, 0.63));
+        float streakPh = dot(p, vec2(-wind.y, wind.x)) * 1.45 + dot(p, wind) * 0.30 + t * 2.3;
+        vec2 streak = vec2(-wind.y, wind.x) * cos(streakPh) * 0.013 * microFade;
+        vec2 slope = g + micro + streak;
+        vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+        float ndv = clamp(dot(n, vdir), 0.0, 1.0);
 
-        vec3 col = mix(body, skyRef, fres);
+        // --- Fresnel reflectance (Schlick, water F0 = 0.02)
+        float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+        fres = clamp(fres, 0.02, 0.95);
 
-        // Sun specular: crisp glints + broad sheen + sparkle field
-        vec3 hvec = normalize(viewDir + sdir);
-        float nh = max(dot(n, hvec), 0.0);
-        float spec = pow(nh, 420.0) * 3.2 + pow(nh, 48.0) * 0.35;
-        float sparkle = pow(noise(p * 2.6 + vec2(t * 0.6, -t * 0.35)) * 0.65 + noise(p * 5.2 - vec2(t * 0.8, t * 0.45)) * 0.35, 12.0);
-        col += vec3(1.0, 0.86, 0.62) * spec + vec3(1.0, 0.92, 0.75) * sparkle * pow(sunAmt, 3.0) * 0.9;
+        // --- Planar reflection of the real skyline / bridge / sky, blurred and
+        //     stretched vertically like a roughened water surface
+        vec2 ruv = vReflectCoord.xy / max(vReflectCoord.w, 0.0001);
+        vec3 nView = normalize((viewMatrix * vec4(n, 0.0)).xyz);
+        float distortAmt = (0.050 + 0.075 * pow(1.0 - ndv, 1.5)) / (1.0 + dist * 0.004);
+        vec2 distort = vec2(nView.x, nView.y * 0.78) * distortAmt;
+        vec2 baseUv = ruv + distort;
+        float smear = 0.0014 + 0.0040 * smoothstep(20.0, 220.0, dist);
+        float chroma = 0.0006 + 0.0012 * smoothstep(40.0, 260.0, dist);
+        vec3 refl = texture2D(tDiffuse, clamp(baseUv, vec2(0.002), vec2(0.998))).rgb * 0.68;
+        refl += texture2D(tDiffuse, clamp(baseUv + vec2(chroma, smear), vec2(0.002), vec2(0.998))).rgb * 0.18;
+        refl += texture2D(tDiffuse, clamp(baseUv - vec2(chroma * 0.6, smear * 0.8), vec2(0.002), vec2(0.998))).rgb * 0.14;
+        refl *= vec3(0.96, 0.99, 1.02);
 
-        // Atmospheric haze toward the horizon
-        float dist = length(cameraPosition.xz - vWorld.xz);
-        vec3 haze = vec3(0.86, 0.80, 0.69);
-        col = mix(col, haze, smoothstep(140.0, 820.0, dist) * 0.85);
+        // --- Water body colour: depth gradient, shallow shelf, sky ambient and
+        //     warm sub-surface scatter through backlit crests
+        float shore = landDistance(p);
+        float shallow = 1.0 - smoothstep(0.0, 17.0, shore);
+        float hN = clamp(h * 0.42 + 0.5, 0.0, 1.0);
+        vec3 deepCol = vec3(0.012, 0.050, 0.082);
+        vec3 midCol = vec3(0.032, 0.122, 0.152);
+        vec3 shallowCol = vec3(0.070, 0.205, 0.185);
+        vec3 body = mix(deepCol, midCol, 0.22 + 0.55 * smoothstep(0.15, 0.9, hN));
+        body = mix(body, shallowCol, shallow * 0.62);
+        body += vec3(0.022, 0.050, 0.066) * (0.35 + 0.65 * n.y);
+        float back = pow(max(dot(vdir, -sdir), 0.0), 2.5);
+        float crest = smoothstep(0.32, 0.95, hN);
+        body += vec3(0.115, 0.165, 0.085) * back * (0.22 + 0.78 * crest);
+
+        vec3 col = mix(body, refl, fres);
+
+        // --- Sharp sun glitter path + surface sparkle
+        vec3 rdir = reflect(-vdir, n);
+        float sdot = max(dot(rdir, sdir), 0.0);
+        float glintN = fbm3(p * 1.45 + vec2(t * 0.80, -t * 0.60));
+        float glintS = vnoise(p * 4.4 - vec2(t * 1.15, t * 0.85));
+        float spec = pow(sdot, 900.0) * 4.2 + pow(sdot, 180.0) * 0.55 + pow(sdot, 24.0) * 0.060;
+        spec *= 0.35 + 1.05 * glintN + 0.55 * glintS;
+        col += vec3(1.0, 0.82, 0.58) * spec * 0.60;
+        float spark2 = pow(vnoise(p * 3.9 + vec2(t * 0.85, -t * 0.60)) * (0.55 + 0.45 * glintS), 6.0);
+        col += vec3(1.0, 0.90, 0.72) * spark2 * pow(sdot, 3.0) * 0.85 * (1.0 - smoothstep(35.0, 150.0, dist));
+
+        // --- Breaking whitecaps + lapping shoreline foam
+        float foamN = fbm3(p * 0.56 + vec2(t * 0.19, -t * 0.13)) * 0.64 + vnoise(p * 1.95 - vec2(t * 0.36, t * 0.26)) * 0.36;
+        float slopeLen = length(slope);
+        float caps = smoothstep(0.155, 0.30, slopeLen + (foamN - 0.5) * 0.06) * smoothstep(0.44, 0.75, foamN);
+        caps *= (0.35 + 0.65 * smoothstep(0.52, 1.0, hN)) * (1.0 - smoothstep(120.0, 420.0, dist)) * 0.55;
+        float lapPhase = shore * 0.62 - t * 1.25 + (foamN - 0.5) * 3.0;
+        float lap = 0.5 + 0.5 * sin(lapPhase);
+        float edgeBand = 1.0 - smoothstep(0.0, 1.15 + foamN * 2.3, shore);
+        edgeBand = pow(edgeBand, 1.25) * (0.30 + 0.70 * smoothstep(0.22, 0.85, lap * (0.58 + 0.70 * foamN)));
+        float lineD = shore - (1.9 + 1.3 * foamN + 0.55 * sin(t * 0.85 + shore * 0.8));
+        float foamLine = smoothstep(0.45, 0.0, abs(lineD)) * smoothstep(0.44, 0.76, foamN) * (1.0 - edgeBand) * 0.42;
+        float foam = clamp(edgeBand * 0.90 + foamLine + caps, 0.0, 1.0);
+        vec3 foamCol = vec3(0.86, 0.90, 0.88) * (0.80 + 0.20 * max(dot(n, sdir), 0.0));
+        foamCol += vec3(0.14, 0.075, 0.03) * back * 0.4;
+        col = mix(col, foamCol, foam);
+
+        // --- Atmospheric haze matched to the golden-hour sky horizon
+        vec2 hDir = normalize(toCam.xz + vec2(0.0001));
+        float sunAlign = max(dot(hDir, normalize(sdir.xz)), 0.0);
+        vec3 horizon = vec3(0.92, 0.85, 0.71);
+        horizon += vec3(0.32, 0.19, 0.10) * pow(sunAlign, 4.0);
+        horizon += vec3(0.25, 0.18, 0.10) * pow(sunAlign, 24.0);
+        float hazeT = smoothstep(110.0, 760.0, dist);
+        col = mix(col, horizon, hazeT * 0.96);
+
+        if (uDebug > 0.5) col = refl;
         gl_FragColor = vec4(col, 1.0);
       }`,
+  };
+  const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 160, 160), {
+    shader: waterShader,
+    textureWidth: 1024,
+    textureHeight: 576,
+    clipBias: 0.003,
+    multisample: 0,
   });
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(1900, 1900), waterMat);
+  water.material.toneMapped = false;
+  const waterMat = water.material;
   water.rotation.x = -Math.PI / 2;
   water.position.set(0, -0.42, -240);
   water.renderOrder = -5;
+  water.frustumCulled = false;
   scene.add(water);
 
   // -------------------------------------------------------------------------
@@ -1824,6 +1959,6 @@ export function createWorld(scene, renderer) {
   return {
     colliders, roadSamples, bridgeSamples, trafficSamples, sampleTrafficAt, groundHeightAt, nearestBridge, onBridge,
     constrainToWalkable, resolveColliders, isBlocked, update, sun, sunOffset, checkerTex, stoneMat, stonePlainMat, ironMat,
-    makeSignTexture, makeTransparentTextTexture, darkSteelMat,
+    makeSignTexture, makeTransparentTextTexture, darkSteelMat, water,
   };
 }

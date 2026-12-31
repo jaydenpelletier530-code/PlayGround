@@ -93,6 +93,9 @@ function boot() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  // Empty regions of the planar reflection (below the horizon clip plane) use
+  // the sky's warm horizon tone instead of black.
+  renderer.setClearColor(0xe6d7bb, 1);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 900);
