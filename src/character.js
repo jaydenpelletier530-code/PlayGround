@@ -240,34 +240,45 @@ export function createHumanoid(opts = {}) {
   }
 
   // ---- Arms -------------------------------------------------------------
-  const armGeo = new THREE.CapsuleGeometry(0.083, 0.5, 4, 8);
+  // Each arm has a shoulder pivot and an elbow pivot so a character can bend
+  // the forearm (used for the GTA IV-style phone pose).
+  const upperArmGeo = new THREE.CapsuleGeometry(0.083, 0.16, 4, 8);
+  const lowerArmGeo = new THREE.CapsuleGeometry(0.079, 0.17, 4, 8);
   function makeArm(side) {
     const pivot = new THREE.Group();
     pivot.position.set(side * 0.335, 1.5, 0);
     const cap = mesh(new THREE.SphereGeometry(0.115, 10, 8), jacketMat, 0, 0, 0);
     cap.scale.set(1, 0.95, 0.92);
     pivot.add(cap);
-    // stitched seam down the outside of the sleeve
-    const seam = mesh(new THREE.BoxGeometry(0.016, 0.48, 0.022), jacketDarkMat, side * 0.074, -0.3, 0);
-    pivot.add(seam);
-    const arm = mesh(armGeo, jacketMat, 0, -0.3, 0);
-    if (female) arm.scale.set(0.86, 1, 0.86);
-    pivot.add(arm);
-    const cuff = mesh(new THREE.CylinderGeometry(0.09, 0.085, 0.085, 8), jacketDarkMat, 0, -0.6, 0);
-    pivot.add(cuff);
-    pivot.add(mesh(new THREE.SphereGeometry(0.016, 6, 5), SHARED.brass, side * 0.07, -0.6, -0.048));
+    // stitched seam down the outside of the upper sleeve
+    pivot.add(mesh(new THREE.BoxGeometry(0.016, 0.22, 0.022), jacketDarkMat, side * 0.074, -0.17, 0));
+    const upper = mesh(upperArmGeo, jacketMat, 0, -0.17, 0);
+    if (female) upper.scale.set(0.86, 1, 0.86);
+    pivot.add(upper);
+
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.31, 0);
+    pivot.add(elbow);
+    elbow.userData.isElbow = true;
+    // lower sleeve, cuff, wrist watch, and hand all swing from the elbow
+    elbow.add(mesh(new THREE.BoxGeometry(0.016, 0.2, 0.022), jacketDarkMat, side * 0.071, -0.17, 0));
+    const lower = mesh(lowerArmGeo, jacketMat, 0, -0.17, 0);
+    if (female) lower.scale.set(0.86, 1, 0.86);
+    elbow.add(lower);
+    elbow.add(mesh(new THREE.CylinderGeometry(0.09, 0.085, 0.085, 8), jacketDarkMat, 0, -0.29, 0));
+    elbow.add(mesh(new THREE.SphereGeometry(0.016, 6, 5), SHARED.brass, side * 0.07, -0.29, -0.048));
     if (watch && side === -1) {
-      pivot.add(mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.036, 10, 1, true), SHARED.steel, 0, -0.64, 0));
-      const dial = mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.02, 10), SHARED.frame, 0, -0.64, -0.076);
+      elbow.add(mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.036, 10, 1, true), SHARED.steel, 0, -0.33, 0));
+      const dial = mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.02, 10), SHARED.frame, 0, -0.33, -0.076);
       dial.rotation.x = Math.PI / 2;
-      pivot.add(dial);
-      const face = mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 10), SHARED.eyeWhite, 0, -0.64, -0.078);
+      elbow.add(dial);
+      const face = mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 10), SHARED.eyeWhite, 0, -0.33, -0.078);
       face.rotation.x = Math.PI / 2;
-      pivot.add(face);
+      elbow.add(face);
     }
     // hand: palm, knuckles, curled fingers and thumb
     const handGroup = new THREE.Group();
-    handGroup.position.set(0, -0.695, 0);
+    handGroup.position.set(0, -0.385, 0);
     if (female) handGroup.scale.setScalar(0.88);
     const hand = mesh(new THREE.SphereGeometry(0.073, 10, 8), skinMat, 0, 0, 0);
     hand.scale.set(0.9, 1.1, 1.0);
@@ -280,13 +291,15 @@ export function createHumanoid(opts = {}) {
     const thumb = mesh(new THREE.CapsuleGeometry(0.024, 0.05, 3, 6), skinMat, -side * 0.072, 0.008, -0.038);
     thumb.rotation.z = side * 0.75;
     handGroup.add(thumb);
-    pivot.add(handGroup);
+    elbow.add(handGroup);
     pivot.rotation.z = side * 0.07;
     rig.add(pivot);
     return pivot;
   }
   const armL = makeArm(-1);
   const armR = makeArm(1);
+  const elbowL = armL.children.find((c) => c.userData.isElbow);
+  const elbowR = armR.children.find((c) => c.userData.isElbow);
 
   // pistol in right hand
   const gun = new THREE.Group();
@@ -520,10 +533,13 @@ export function createHumanoid(opts = {}) {
   mergeGroupVertexColor(legL, HUMAN_MAT);
   mergeGroupVertexColor(legR, HUMAN_MAT);
   mergeGroupVertexColor(torsoGroup, HUMAN_MAT);
-  mergeGroupVertexColor(armL, HUMAN_MAT);
+  // Forearms are separate rigid parts so the elbow can bend independently.
+  mergeGroupVertexColor(armL, HUMAN_MAT, [elbowL]);
+  mergeGroupVertexColor(elbowL, HUMAN_MAT);
   // Keep the pistol separate so it can be hidden while the player is seated
   // behind the wheel (it still follows the right arm when visible).
-  mergeGroupVertexColor(armR, HUMAN_MAT, [gun]);
+  mergeGroupVertexColor(armR, HUMAN_MAT, [gun, elbowR]);
+  mergeGroupVertexColor(elbowR, HUMAN_MAT);
   mergeGroupVertexColor(headGroup, HUMAN_MAT);
 
   // invisible hit box (used for raycasts)
@@ -538,7 +554,7 @@ export function createHumanoid(opts = {}) {
 
   const human = {
     root, rig, hitMesh, gun,
-    parts: { torsoGroup, headGroup, armL, armR, legL, legR, torso, hem },
+    parts: { torsoGroup, headGroup, armL, armR, elbowL, elbowR, legL, legR, torso, hem },
     phase: Math.random() * 6.28,
     aimBlend: 0, walkBlend: 0, dead: false, deadTime: 0, gun,
     kind: 'ped',

@@ -225,7 +225,7 @@ function boot() {
     shake: 0, flash: 0, crashCooldown: 0, trafficHitCooldown: 0, trafficRespawn: 5, lastPedCrimeToast: -10,
     shootTimer: 0, reloading: false, reloadTimer: 0, recoil: 0, lastShotAt: -10, muted: false,
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
-    throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
+    throttleSmoothed: 0, nearVehicle: null, phoneOpen: false, phoneTap: 0,
     hotdog: false, hotdogBites: 0, hotdogSource: null, hotdogPending: false,
     hotdogAction: 'none', hotdogActionTimer: 0, hotdogActionDuration: 0,
     eating: false, eatTimer: 0, eatBiteDone: false, eatBiteIndex: 0,
@@ -281,6 +281,17 @@ function boot() {
   playerHotDogMesh.visible = false;
   playerHotDogMesh.position.set(0, -0.79, -0.06);
   player.human.parts.armR.add(playerHotDogMesh);
+
+  // Phone held in the left hand whenever the phone menu is open (GTA IV
+  // style: the character takes it out, raises it and looks down at the screen).
+  const playerPhone = createPhoneMesh();
+  playerPhone.visible = false;
+  // Attached to the left forearm, top pointing away from the wrist, screen
+  // facing back toward the player's face once the elbow is bent.
+  playerPhone.position.set(0.0, -0.45, -0.065);
+  playerPhone.rotation.set(0.28, 0.05, Math.PI);
+  player.human.parts.elbowL.add(playerPhone);
+  let playerPhonePose = 0;
 
   // Fishing rod: slung across the back while exploring, moved to the right
   // hand while the player is fishing or reeling a catch in.
@@ -1381,7 +1392,68 @@ function boot() {
       playerHotDogMesh.rotation.x = 0;
     }
     if (!currentVehicle && !player.inVehicle) {
-      player.human.gun.visible = !S.hotdog && !S.fishing.active && S.punchTimer <= 0;
+      player.human.gun.visible = !S.hotdog && !S.fishing.active && S.punchTimer <= 0 && !S.phoneOpen && playerPhonePose < 0.05;
+    }
+  }
+
+  // Smoothly raise the left arm with the phone when the phone is open, tilt
+  // the head toward the screen, and put it away when the phone closes.
+  function applyPlayerPhonePose(dt) {
+    const h = player.human;
+    if (!h) return;
+    const target = S.phoneOpen ? 1 : 0;
+    const rate = S.phoneOpen ? 7.5 : 9.0;
+    const step = dt * rate;
+    playerPhonePose = target > playerPhonePose
+      ? Math.min(target, playerPhonePose + step)
+      : Math.max(target, playerPhonePose - step);
+    const elbowL = h.parts.elbowL;
+    if (playerPhonePose <= 0.001) {
+      playerPhonePose = 0;
+      playerPhone.visible = false;
+      if (elbowL) elbowL.rotation.set(0, 0, 0);
+      return;
+    }
+    playerPhone.visible = true;
+    const p = playerPhonePose;
+    const blend = p * p * (3 - 2 * p);
+    const armL = h.parts.armL, armR = h.parts.armR, head = h.parts.headGroup;
+    const torso = h.parts.torsoGroup, rig = h.rig;
+
+    // Small idle sway while reading the screen, plus a tap pulse when a key
+    // is pressed or a menu item is selected.
+    const sway = Math.sin(time * 1.7) * 0.012;
+    const tap = S.phoneTap > 0 ? Math.sin((1 - S.phoneTap / 0.22) * Math.PI) * 0.16 : 0;
+    const lx = 0.76 + sway * 0.4 - tap * 0.3, ly = -0.16, lz = -0.16 + sway;
+    const ex = 1.58 + tap * 0.45 + sway * 0.6, ey = 0.05, ez = 0;
+    const hx = -0.36, hy = 0.30;
+    // Bend the left elbow so the phone is held upright in front of the face.
+    if (elbowL) elbowL.rotation.set(ex * blend, ey * blend, ez * blend);
+
+    if (currentVehicle) {
+      // Keep the right hand on the wheel from animateSeated; just raise the
+      // phone hand and look down at it.
+      armL.rotation.x = lerp(armL.rotation.x, lx, blend);
+      armL.rotation.y = lerp(armL.rotation.y, ly, blend);
+      armL.rotation.z = lerp(armL.rotation.z, lz, blend);
+      head.rotation.x = lerp(head.rotation.x, hx, blend);
+      head.rotation.y = lerp(head.rotation.y, hy, blend);
+      torso.rotation.y = lerp(torso.rotation.y, 0.05, blend);
+    } else {
+      armL.rotation.x = lerp(armL.rotation.x, lx, blend);
+      armL.rotation.y = lerp(armL.rotation.y, ly, blend);
+      armL.rotation.z = lerp(armL.rotation.z, lz, blend);
+      // Right arm rests slightly bent; a little key press brings it up.
+      const rx = 0.32 + tap * 0.9, ry = 0.22, rz = -0.12;
+      armR.rotation.x = lerp(armR.rotation.x, rx + S.recoil * 0.1, blend);
+      armR.rotation.y = lerp(armR.rotation.y, ry, blend);
+      armR.rotation.z = lerp(armR.rotation.z, rz, blend);
+      head.rotation.x = lerp(head.rotation.x, hx, blend);
+      head.rotation.y = lerp(head.rotation.y, hy, blend);
+      head.rotation.z = lerp(head.rotation.z, 0.03, blend);
+      torso.rotation.y = lerp(torso.rotation.y, 0.07, blend);
+      rig.rotation.x = lerp(rig.rotation.x, -0.035, blend);
+      rig.rotation.z = lerp(rig.rotation.z, 0.015, blend);
     }
   }
 
@@ -2441,6 +2513,7 @@ function boot() {
       currentVehicle = null;
     }
     player.human.root.visible = false;
+    playerPhone.visible = false; playerPhonePose = 0;
     clearInputs();
     if (mission.active) {
       cleanupMission(missions[S.missionIndex]);
@@ -4070,6 +4143,10 @@ function boot() {
 
   function openPhone() {
     if (!canPlay() || S.phoneOpen || S.overlayOpen) return;
+    if (S.fishing.active) stopFishing(true);
+    if (S.eating) { S.eating = false; S.eatTimer = 0; S.eatBiteDone = false; S.eatBiteIndex = 0; }
+    S.punchTimer = 0; S.punchHitDone = false; S.punchTarget = null;
+    S.phoneTap = 0.22;
     S.phoneOpen = true;
     phone.view = 'home'; phone.stack = []; phone.index = 0;
     phone.dial = ''; phone.call = null; phone.message = null; phone.job = null;
@@ -4262,6 +4339,7 @@ function boot() {
       phone.dial = '';
     }
     if (phone.dial.length < 16) phone.dial += key;
+    S.phoneTap = 0.22;
     renderPhone();
   }
 
@@ -4269,6 +4347,7 @@ function boot() {
     const n = phoneItems().length;
     if (!n) return;
     phone.index = (phone.index + delta + n) % n;
+    S.phoneTap = 0.22;
     audio.tone(780, 0.03, 'square', 0.022);
     renderPhone();
   }
@@ -4277,6 +4356,7 @@ function boot() {
     const items = phoneItems();
     const item = items[phone.index];
     if (!item) return;
+    S.phoneTap = 0.22;
     audio.uiClick();
     item.onSelect();
   }
@@ -4357,6 +4437,7 @@ function boot() {
     }
     updateVehicleTransition(dt);
     for (const v of allVehicles()) updateVehicleParts(v, dt);
+    if (S.phoneTap > 0) S.phoneTap = Math.max(0, S.phoneTap - dt);
     if (S.phoneOpen) {
       const pt = phoneClockText();
       if (el.phoneClock.textContent !== pt) el.phoneClock.textContent = pt;
@@ -4369,6 +4450,7 @@ function boot() {
         speed: currentVehicle.speed, jolt: currentVehicle.impact,
       });
     }
+    applyPlayerPhonePose(dt);
     updateOxygen(dt);
     if (S.dead) return;
     updateCops(dt);
