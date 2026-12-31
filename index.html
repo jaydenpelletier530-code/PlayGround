@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#071116" />
+  <title>Serpent Sauvage — Arena 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game-shell">
+    <canvas id="game" aria-label="Jeu de serpent 3D"></canvas>
+    <div class="vignette"></div>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Serpent Sauvage"><span class="brand-mark">S</span><span>SERPENT<span class="brand-light"> SAUVAGE</span><small>WILD ARENA · 3D</small></span></a>
+      <div class="top-center"><span class="live-dot"></span> ARÈNE EN DIRECT <i>•</i> <span id="population">12</span> SERPENTS</div>
+      <button class="sound-button" id="sound-toggle" aria-label="Son activé">♫ <span>SON</span></button>
+    </header>
+    <section class="hud-left" aria-label="Statistiques">
+      <div class="stat-card score-card"><span class="stat-label">TON SCORE</span><strong id="score">000</strong><span class="score-foot"><span class="up-arrow">↗</span> GRANDIS & DOMINE</span></div>
+      <div class="stat-card rank-card"><div class="rank-line"><span class="stat-label">CLASSEMENT</span><span class="rank-number" id="rank">#01</span></div><div class="leader-list" id="leader-list"></div></div>
+      <div class="objective"><span class="target-icon">⌖</span><span>Dévore les orbes<br><b>Élimine les autres serpents</b></span></div>
+    </section>
+    <section class="hud-right">
+      <div class="map-card"><div class="map-heading"><span>CARTE DE L’ARÈNE</span><span class="map-coords" id="coords">0 · 0</span></div><canvas id="minimap" width="190" height="142"></canvas><div class="map-foot"><span class="map-player-dot"></span> TOI <span class="map-enemy-dot"></span> ADVERSAIRES</div></div>
+      <div class="boost-card"><div class="boost-header"><span>ÉNERGIE</span><span id="boost-label">PLEINE</span></div><div class="boost-track"><i id="boost-bar"></i></div><small>MAINTIENS <kbd>ESPACE</kbd> POUR BOOSTER</small></div>
+    </section>
+    <div class="bottom-hint" id="bottom-hint"><span class="mouse-symbol">⌖</span> DÉPLACE TA SOURIS POUR DIRIGER <span class="hint-divider">·</span> <kbd>ESPACE</kbd> BOOST</div>
+    <section id="start-screen" class="screen visible">
+      <div class="intro-card">
+        <div class="eyebrow"><span></span> SURVIS. GRANDIS. RÈGNE.</div>
+        <h1>LA LOI<br>DU <em>PLUS LONG.</em></h1>
+        <p>Un monde immense. Des serpents affamés.<br>Chaque orbe est une chance de devenir géant.</p>
+        <button id="play-button" class="play-button"><span>ENTRER DANS L’ARÈNE</span><b>↗</b></button>
+        <div class="controls-row"><span><i>⌖</i> SOURIS <small>DIRIGER</small></span><span><i>⇧</i> ESPACE <small>BOOSTER</small></span></div>
+        <div class="mobile-note">TACTILE : GLISSE TON DOIGT POUR DIRIGER · MAINTIENS BOOST</div>
+      </div>
+      <div class="intro-decor"><span class="ring ring-one"></span><span class="ring ring-two"></span><span class="ring ring-three"></span><div class="decor-snake"></div><span class="decor-orb orb-one"></span><span class="decor-orb orb-two"></span><span class="decor-orb orb-three"></span></div>
+      <div class="version-tag">NO. 001 <span>—</span> WILD TERRITORY</div>
+    </section>
+    <section id="dead-screen" class="screen dead-screen">
+      <div class="dead-card"><div class="eyebrow"><span></span> FIN DE PARTIE</div><h2>LA CHASSE<br><em>S’ARRÊTE ICI.</em></h2><p id="death-message">Un serpent t’a coupé la route.</p><div class="final-score"><span>SCORE FINAL</span><b id="final-score">000</b></div><button id="again-button" class="play-button"><span>RETOURNER CHASSER</span><b>↗</b></button><div class="small-hint">TU ÉTAIS À <b id="final-rank">#01</b> AU CLASSEMENT</div></div>
+    </section>
+    <div class="toast" id="toast"></div>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
