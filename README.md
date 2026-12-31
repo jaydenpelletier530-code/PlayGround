@@ -48,6 +48,10 @@ npm run build    # production bundle in dist/
 
 On phones and tablets, use the on-screen joystick and the `PHONE`, `FIRE`, `JUMP`, and `ENTER` buttons.
 
+### Mobile touch controls
+
+On phones and touch devices the on-screen buttons are always shown: the directional pad in the lower-left moves forward/back/left/right on foot, while swimming and while driving. On the right, `JUMP` becomes `UP` and `FIRE` becomes `DIVE` in the water, and in a vehicle they become `BRAKE` and `HORN`. `ENTER` interacts with vehicles and `PHONE` opens the old phone. Drag anywhere on the game view to look around.
+
 ### Swimming & the sea
 
 Walk off the Castle Gardens waterfront past the shallows and the character switches to swimming. Hold `Space` to rise and `C` to dive (or look down and swim forward); tilt the view underwater with the mouse. The sea bed drops to a deep basin holding coral, kelp, swaying schools of sardines, blue fish and yellow tangs, plus a prowling great white shark. All fish, the shark, the sea bed and particles are generated procedurally in code (`src/ocean.js`) — no external 3D models. Underwater the camera fogs to a deep teal, light shifts, and bubbles drift past.

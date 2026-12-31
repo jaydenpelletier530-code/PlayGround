@@ -134,8 +134,12 @@
 
       <!-- ======================== TOUCH CONTROLS ======================== -->
       <div id="touch-controls" class="hidden">
-        <div id="joystick" aria-label="Movement joystick">
-          <div id="joystick-knob"></div>
+        <div id="joystick" class="dpad" aria-label="Movement buttons">
+          <button id="move-up" class="dpad-btn up" type="button" aria-label="Move forward">▲</button>
+          <button id="move-left" class="dpad-btn left" type="button" aria-label="Move left">◀</button>
+          <button id="move-right" class="dpad-btn right" type="button" aria-label="Move right">▶</button>
+          <button id="move-down" class="dpad-btn down" type="button" aria-label="Move backward">▼</button>
+          <span class="dpad-center" aria-hidden="true"></span>
         </div>
         <div id="touch-buttons">
           <button id="btn-phone" class="touch-btn" type="button">PHONE</button>

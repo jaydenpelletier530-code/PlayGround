@@ -69,7 +69,8 @@ function boot() {
     toastContainer: $('toast-container'), missionBanner: $('mission-banner'),
     bannerKicker: $('banner-kicker'), bannerTitle: $('banner-title'), bannerSub: $('banner-sub'),
     hintBar: $('hint-bar'), pauseBtn: $('pause-btn'),
-    touchControls: $('touch-controls'), joystick: $('joystick'), joystickKnob: $('joystick-knob'),
+    touchControls: $('touch-controls'), joystick: $('joystick'),
+    moveUp: $('move-up'), moveDown: $('move-down'), moveLeft: $('move-left'), moveRight: $('move-right'),
     btnFire: $('btn-fire'), btnJump: $('btn-jump'), btnEnter: $('btn-enter'),
     startScreen: $('start-screen'), startBtn: $('start-btn'),
     pauseScreen: $('pause-screen'), resumeBtn: $('resume-btn'), restartBtn: $('restart-btn'),
@@ -136,8 +137,12 @@ function boot() {
 
   const keys = new Set();
   const joy = { x: 0, y: 0 };
-  let joyId = null;
-  let touchFire = false, touchJump = false, jumpQueued = false, aimHeld = false;
+  const pad = { up: false, down: false, left: false, right: false };
+  function syncPadJoy() {
+    joy.x = (pad.right ? 1 : 0) - (pad.left ? 1 : 0);
+    joy.y = (pad.up ? 1 : 0) - (pad.down ? 1 : 0);
+  }
+  let touchFire = false, touchJump = false, touchDive = false, jumpQueued = false, aimHeld = false;
   let lookPointer = null, lookLastX = 0, lookLastY = 0, lookMoved = 0, lookIsMouse = false, lookButton = 0;
 
   // -------------------------------------------------------------------------
@@ -1213,7 +1218,7 @@ function boot() {
     mx += joy.x; mz += joy.y;
     const mlen = Math.hypot(mx, mz);
     if (mlen > 1) { mx /= mlen; mz /= mlen; }
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || Math.hypot(joy.x, joy.y) > 0.94;
+    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
     player.sprinting = sprint && (Math.abs(mx) + Math.abs(mz) > 0.1);
 
     const fwdX = Math.sin(cameraYaw), fwdZ = -Math.cos(cameraYaw);
@@ -1246,7 +1251,7 @@ function boot() {
         player.grounded = true;
       } else {
         const ascend = keys.has('Space') || touchJump;
-        const descend = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('KeyX');
+        const descend = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('KeyX') || touchDive;
         const swimSpeed = player.sprinting ? 5.2 : 3.6;
         if (moving) {
           const dirX = moveX / (mag || 1), dirZ = moveZ / (mag || 1);
@@ -1826,10 +1831,14 @@ function boot() {
     if (inV !== hudCache.inV) {
       el.vehicleHud.classList.toggle('hidden', !inV);
       el.crosshair.classList.toggle('vehicle', inV);
-      el.btnJump.textContent = inV ? 'BRAKE' : 'JUMP';
-      el.btnFire.textContent = inV ? 'HORN' : 'FIRE';
-      el.btnEnter.textContent = inV ? 'EXIT' : 'ENTER';
       hudCache.inV = inV;
+    }
+    const touchMode = inV ? 'vehicle' : (S.swimming ? 'swim' : 'foot');
+    if (touchMode !== hudCache.touchMode) {
+      el.btnJump.textContent = touchMode === 'vehicle' ? 'BRAKE' : touchMode === 'swim' ? 'UP' : 'JUMP';
+      el.btnFire.textContent = touchMode === 'vehicle' ? 'HORN' : touchMode === 'swim' ? 'DIVE' : 'FIRE';
+      el.btnEnter.textContent = touchMode === 'vehicle' ? 'EXIT' : 'ENTER';
+      hudCache.touchMode = touchMode;
     }
     if (inV) {
       const v = currentVehicle;
@@ -1928,9 +1937,10 @@ function boot() {
 
   function clearInputs() {
     keys.clear();
-    joy.x = 0; joy.y = 0; joyId = null;
-    el.joystickKnob.style.transform = 'translate(0px, 0px)';
-    touchFire = false; touchJump = false; jumpQueued = false; aimHeld = false;
+    pad.up = pad.down = pad.left = pad.right = false;
+    syncPadJoy();
+    document.querySelectorAll('.dpad-btn.active').forEach((b) => b.classList.remove('active'));
+    touchFire = false; touchJump = false; touchDive = false; jumpQueued = false; aimHeld = false;
     lookPointer = null; lookMoved = 0;
     document.body.classList.remove('dragging');
   }
@@ -2302,54 +2312,33 @@ function boot() {
   // -------------------------------------------------------------------------
   // Input: keyboard / mouse / touch
   // -------------------------------------------------------------------------
-  function updateJoy(e) {
-    const r = el.joystick.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    let dx = e.clientX - cx, dy = e.clientY - cy;
-    const maxR = r.width * 0.36;
-    const len = Math.hypot(dx, dy);
-    if (len > maxR) { dx *= maxR / len; dy *= maxR / len; }
-    joy.x = dx / maxR; joy.y = -dy / maxR;
-    el.joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-  }
-  el.joystick.addEventListener('pointerdown', (e) => {
-    if (!canPlay()) return;
-    e.preventDefault(); e.stopPropagation();
-    joyId = e.pointerId;
-    try { el.joystick.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    updateJoy(e);
-  });
-  el.joystick.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== joyId) return;
-    e.preventDefault(); updateJoy(e);
-  });
-  const endJoy = (e) => {
-    if (e.pointerId !== joyId) return;
-    joyId = null; joy.x = 0; joy.y = 0;
-    el.joystickKnob.style.transform = 'translate(0px, 0px)';
-  };
-  el.joystick.addEventListener('pointerup', endJoy);
-  el.joystick.addEventListener('pointercancel', endJoy);
-
   function bindHoldButton(btn, down, up) {
+    if (!btn) return;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       if (!canPlay()) return;
       try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      btn.classList.add('active');
       down(e);
     });
-    const end = (e) => { if (up) up(e); };
+    const end = () => { btn.classList.remove('active'); if (up) up(); };
     btn.addEventListener('pointerup', end);
     btn.addEventListener('pointercancel', end);
     btn.addEventListener('lostpointercapture', end);
   }
+  // Boutons directionnels mobiles (marche, nage, conduite).
+  bindHoldButton(el.moveUp, () => { pad.up = true; syncPadJoy(); }, () => { pad.up = false; syncPadJoy(); });
+  bindHoldButton(el.moveDown, () => { pad.down = true; syncPadJoy(); }, () => { pad.down = false; syncPadJoy(); });
+  bindHoldButton(el.moveLeft, () => { pad.left = true; syncPadJoy(); }, () => { pad.left = false; syncPadJoy(); });
+  bindHoldButton(el.moveRight, () => { pad.right = true; syncPadJoy(); }, () => { pad.right = false; syncPadJoy(); });
   bindHoldButton(el.btnFire, () => {
     if (currentVehicle) audio.horn();
+    else if (S.swimming) touchDive = true;
     else touchFire = true;
-  }, () => { touchFire = false; });
+  }, () => { touchFire = false; touchDive = false; });
   bindHoldButton(el.btnJump, () => {
-    if (currentVehicle) touchJump = true;
-    else jumpQueued = true;
+    touchJump = true;
+    if (!currentVehicle && !S.swimming) jumpQueued = true;
   }, () => { touchJump = false; });
   bindHoldButton(el.btnEnter, () => interact(), null);
   bindHoldButton(el.btnPhone, () => openPhone(), null);
