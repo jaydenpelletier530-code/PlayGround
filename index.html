@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b1a">
+  <meta name="description" content="Ouvre des boosters Pokémon Set de Base 1ʳᵉ Édition et complète les 102 cartes du classeur. Un jeu de collection fan-made inspiré de Pokémon TCG Pocket.">
+  <title>Pokémon TCG Pocket — Set de Base · 1ʳᵉ Édition</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23ffc14d'/%3E%3Ccircle cx='24' cy='24' r='17' fill='%23f7f2e6'/%3E%3Cpath d='M7 24a17 17 0 0 1 34 0Z' fill='%23ff5e57'/%3E%3Crect x='7' y='22.4' width='34' height='3.2' fill='%230c1531'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%230c1531'/%3E%3Ccircle cx='24' cy='24' r='3.4' fill='none' stroke='%23ffd56b' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/barlow-condensed-900-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/packs/pack-charizard.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="ambient" class="ambient" aria-hidden="true"></canvas>
+  <div class="grain" aria-hidden="true"></div>
+
+  <!-- ══════════════ TOP BAR ══════════════ -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#accueil" data-nav="home" aria-label="Pokémon TCG Pocket — Set de Base, Édition 1 — Accueil">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48">
+            <defs>
+              <linearGradient id="brandGold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#fff0bd"/><stop offset=".48" stop-color="#ffc552"/><stop offset="1" stop-color="#e8931d"/>
+              </linearGradient>
+            </defs>
+            <circle cx="24" cy="24" r="22" fill="url(#brandGold)"/>
+            <circle cx="24" cy="24" r="17" fill="#f7f2e6"/>
+            <path d="M7 24a17 17 0 0 1 34 0Z" fill="#ff5e57"/>
+            <rect x="7" y="22.4" width="34" height="3.2" fill="#0c1531"/>
+            <circle cx="24" cy="24" r="6.2" fill="#0c1531"/>
+            <circle cx="24" cy="24" r="4.1" fill="none" stroke="#ffd56b" stroke-width="2"/>
+            <circle cx="24" cy="24" r="1.6" fill="#f7f2e6"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-title">Pokémon <em>TCG</em> <b>Pocket</b></span>
+          <span class="brand-sub">Set de Base <i>·</i> Édition 1 <i>·</i> 1999</span>
+        </span>
+      </a>
+
+      <nav class="desktop-nav" aria-label="Navigation principale">
+        <button class="nav-link is-active" type="button" data-nav="home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L18.6 9.6l-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>
+          Ouvrir
+        </button>
+        <button class="nav-link" type="button" data-nav="collection">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+          Collection
+          <span class="nav-count" id="nav-collection-count">0/102</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="sound-toggle" type="button" aria-label="Couper le son" title="Couper le son">
+          <svg class="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.2 6.6a7.8 7.8 0 0 1 0 10.8"/></svg>
+          <svg class="ico-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M16 9.5l5 5"/><path d="M21 9.5l-5 5"/></svg>
+        </button>
+        <button class="icon-btn" id="info-btn" type="button" aria-label="Comment jouer et crédits" title="Comment jouer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.3.9-1.3 1.8"/><circle cx="12" cy="16.9" r=".7" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="btn btn-gold btn-small top-open-btn" id="top-open-btn" type="button" aria-label="Ouvrir un booster" title="Ouvrir un booster">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L18.6 9.6l-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>
+          <span id="top-open-label">Ouvrir un booster</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ══════════════ HOME ══════════════ -->
+    <section class="view view-home" id="view-home" aria-label="Ouvrir un booster">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow reveal-up"><span class="eyebrow-dot"></span>Set de Base <i>·</i> Édition 1 <i>·</i> 1999</p>
+          <h1 class="hero-title reveal-up" style="--d:.06s">Ouvre la<br><span class="text-gold">légende.</span></h1>
+          <p class="hero-lede reveal-up" style="--d:.12s">Déchire le sachet, retourne tes 11 cartes et reconstitue les 102 trésors du Set de Base. <strong>36 boosters scellés</strong>, 12 holos garanties, la magie de 1999 intacte.</p>
+
+          <div class="hero-cta reveal-up" style="--d:.18s">
+            <button class="btn btn-gold btn-xl" id="open-pack-btn" type="button">
+              <span class="btn-shine" aria-hidden="true"></span>
+              <span class="btn-burst" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l2 4.9 4.9 2-4.9 2-2 4.9-2-4.9-4.9-2 4.9-2 2-4.9z"/><path d="M19 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z"/></svg>
+              </span>
+              <span class="btn-copy">
+                <b id="cta-title">Ouvrir un booster</b>
+                <small id="cta-sub">Booster n°<span id="next-pack-no">01</span> · Scellé</small>
+              </span>
+              <svg class="btn-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+            </button>
+            <button class="btn btn-ghost btn-lg" type="button" data-nav="collection">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+              Voir la collection
+            </button>
+          </div>
+
+          <dl class="hero-stats reveal-up" style="--d:.24s">
+            <div>
+              <dt>Boosters restants</dt>
+              <dd><span id="hero-remaining">36</span><small>/36</small></dd>
+            </div>
+            <div>
+              <dt>Cartes trouvées</dt>
+              <dd><span id="hero-found">0</span><small>/102</small></dd>
+            </div>
+            <div>
+              <dt>Holos de la boîte</dt>
+              <dd><span id="hero-holos">0</span><small>/12</small></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-stage" id="hero-stage" aria-label="Booster et boîte scellée">
+          <div class="stage-glow" aria-hidden="true"></div>
+          <div class="orbit orbit-a" aria-hidden="true"></div>
+          <div class="orbit orbit-b" aria-hidden="true"><i></i></div>
+          <div class="stage-stars" id="stage-stars" aria-hidden="true"></div>
+
+          <div class="box-float" aria-hidden="true">
+            <div class="box-shadow"></div>
+            <img src="assets/packs/booster-box.webp" alt="" draggable="false">
+            <span class="box-float-tag">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.2L12 4l8 4.2v7.6L12 20l-8-4.2V8.2z"/><path d="M4 8.2l8 4.2 8-4.2"/><path d="M12 12.4V20"/></svg>
+              Boîte de 36 · 1ʳᵉ Édition
+            </span>
+          </div>
+
+          <button class="hero-pack" id="hero-pack" type="button" aria-label="Ouvrir le booster Dracaufeu">
+            <span class="pack-halo" aria-hidden="true"></span>
+            <img id="hero-pack-img" src="assets/packs/pack-charizard.webp" alt="Booster Pokémon Set de Base Édition 1 — artwork Dracaufeu" draggable="false">
+            <span class="pack-sheen" aria-hidden="true"></span>
+          </button>
+
+          <div class="seal-chip"><span class="pulse-dot"></span><span id="seal-label">Scellé · Boîte n°1</span></div>
+          <div class="hero-pack-caption">
+            <span>Artwork</span>
+            <strong id="hero-pack-name">Dracaufeu</strong>
+          </div>
+          <div class="pack-tap-hint" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 10V5.8a1.5 1.5 0 0 1 3 0V10"/><path d="M15 10V7a1.5 1.5 0 0 1 3 0v6.5c0 3.6-2.5 6.5-6 6.5h-.6c-2 0-3.5-.9-4.8-2.5L4.3 14a1.5 1.5 0 0 1 2.2-2L9 14.3V11z"/></svg>
+            Touche pour déchirer
+          </div>
+        </div>
+      </div>
+
+      <div class="dashboard">
+        <article class="panel pack-picker reveal-up" style="--d:.3s">
+          <header class="panel-head">
+            <div>
+              <p class="panel-kicker"><span>01</span> Choisis ton artwork</p>
+              <h2>Trois boosters, une même légende</h2>
+            </div>
+          </header>
+          <div class="pack-options" id="pack-options" role="radiogroup" aria-label="Artwork du booster">
+            <button class="pack-option is-active" type="button" role="radio" aria-checked="true" data-art="charizard">
+              <span class="pack-option-art"><img src="assets/packs/pack-charizard.webp" alt="" draggable="false"></span>
+              <span class="pack-option-info"><b>Dracaufeu</b><small>Artwork 1 · Feu</small></span>
+            </button>
+            <button class="pack-option" type="button" role="radio" aria-checked="false" data-art="blastoise">
+              <span class="pack-option-art"><img src="assets/packs/pack-blastoise.webp" alt="" draggable="false"></span>
+              <span class="pack-option-info"><b>Tortank</b><small>Artwork 2 · Eau</small></span>
+            </button>
+            <button class="pack-option" type="button" role="radio" aria-checked="false" data-art="venusaur">
+              <span class="pack-option-art"><img src="assets/packs/pack-venusaur.webp" alt="" draggable="false"></span>
+              <span class="pack-option-info"><b>Florizarre</b><small>Artwork 3 · Plante</small></span>
+            </button>
+          </div>
+        </article>
+
+        <article class="panel box-panel reveal-up" style="--d:.36s">
+          <header class="panel-head">
+            <div>
+              <p class="panel-kicker"><span>02</span> Boîte scellée</p>
+              <h2>36 boosters, 12 holos garanties</h2>
+            </div>
+          </header>
+          <div class="box-progress">
+            <div class="box-dots" id="box-dots" role="img" aria-label="36 boosters dans la boîte"></div>
+            <div class="box-progress-meta">
+              <span><b id="box-opened">0</b> ouverts</span>
+              <span class="meta-mid"><i></i><b id="box-holos">0</b> holo(s) trouvée(s)</span>
+              <span><b id="box-remaining">36</b> restants</span>
+            </div>
+          </div>
+          <div class="box-footer">
+            <p class="box-note" id="box-note">Boîte n°1 · Les 12 holos sont réparties au hasard sur les 36 boosters.</p>
+            <button class="btn btn-ghost btn-tiny" id="new-box-btn" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.2 6.1"/><path d="M20 5v6h-6"/></svg>
+              <span id="new-box-label">Ouvrir une nouvelle boîte</span>
+            </button>
+          </div>
+        </article>
+
+        <article class="panel recent-panel reveal-up" style="--d:.42s">
+          <header class="panel-head">
+            <div>
+              <p class="panel-kicker"><span>03</span> Butin récent</p>
+              <h2>Dernières trouvailles</h2>
+            </div>
+          </header>
+          <div class="recent-strip" id="recent-strip"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ══════════════ COLLECTION ══════════════ -->
+    <section class="view view-collection" id="view-collection" aria-label="Collection" hidden>
+      <div class="collection-head">
+        <div class="collection-intro">
+          <p class="eyebrow"><span class="eyebrow-dot"></span>Classeur complet <i>·</i> 102 cartes</p>
+          <h1 class="collection-title">Ma <span class="text-gold">collection</span></h1>
+          <p class="hero-lede">Chaque carte du Set de Base 1ʳᵉ Édition, du premier au dernier numéro. Ouvre tes boosters, remplis les cases et vise le 102&nbsp;/&nbsp;102.</p>
+        </div>
+        <div class="progress-card">
+          <div class="progress-ring" id="col-ring" style="--p:0">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-track" cx="60" cy="60" r="50"/>
+              <circle class="ring-fill" cx="60" cy="60" r="50"/>
+            </svg>
+            <div class="ring-label"><b id="col-pct">0%</b><span>complété</span></div>
+          </div>
+          <div class="progress-copy">
+            <span class="panel-kicker">Progression du classeur</span>
+            <h2><span id="col-owned-unique">0</span> <small>/ 102 cartes uniques</small></h2>
+            <p id="col-progress-note">Ouvre ton premier booster pour démarrer ta collection.</p>
+            <div class="progress-bar"><i id="col-progress-fill"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-stats">
+        <div class="stat-tile">
+          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.2L12 4l8 4.2v7.6L12 20l-8-4.2V8.2z"/><path d="M4 8.2l8 4.2 8-4.2"/><path d="M12 12.4V20"/></svg></span>
+          <div><small>Boosters ouverts</small><b id="stat-packs">0</b><span id="stat-packs-sub">Boîte n°1 en cours</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="4" width="13" height="16" rx="2.2"/><path d="M4 7.5v11A2.5 2.5 0 0 0 6.5 21H16"/><path d="M11 9h5"/><path d="M11 13h5"/></svg></span>
+          <div><small>Cartes obtenues</small><b id="stat-cards">0</b><span id="stat-cards-sub">0 doublon</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.5L20 10.5l-5.8 2L12 18l-2.2-5.5L4 10.5l5.8-2L12 3z"/><path d="M19 16l.7 1.7 1.7.7-1.7.7L19 21l-.7-1.9-1.7-.7 1.7-.7L19 16z"/></svg></span>
+          <div><small>Holos uniques</small><b><span id="stat-holos">0</span><small class="stat-of">/16</small></b><span id="stat-holos-sub">0 tirage holo</span></div>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v1.5A3 3 0 0 0 7 10.5"/><path d="M17 6h3v1.5a3 3 0 0 1-3 3"/></svg></span>
+          <div><small>Boîtes terminées</small><b id="stat-pct">0</b><span id="stat-pct-sub">0 booster ouvert</span></div>
+        </div>
+      </div>
+
+      <div class="binder-toolbar">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l4.5 4.5"/></svg>
+          <input id="binder-search" type="search" placeholder="Rechercher une carte, un numéro, un type…" autocomplete="off" spellcheck="false" aria-label="Rechercher une carte">
+        </div>
+        <div class="filter-chips" id="filter-chips" role="group" aria-label="Filtrer les cartes">
+          <button class="chip is-active" type="button" data-filter="all" aria-pressed="true">Toutes <span id="chip-all">102</span></button>
+          <button class="chip" type="button" data-filter="owned" aria-pressed="false">Possédées <span id="chip-owned">0</span></button>
+          <button class="chip" type="button" data-filter="missing" aria-pressed="false">Manquantes <span id="chip-missing">102</span></button>
+          <button class="chip" type="button" data-filter="holo" aria-pressed="false">Holos <span>16</span></button>
+          <button class="chip" type="button" data-filter="pokemon" aria-pressed="false">Pokémon</button>
+          <button class="chip" type="button" data-filter="trainer" aria-pressed="false">Dresseurs</button>
+          <button class="chip" type="button" data-filter="energy" aria-pressed="false">Énergies</button>
+        </div>
+      </div>
+
+      <div class="binder-count" id="binder-count">102 cartes</div>
+      <div class="binder-grid" id="binder-grid" aria-live="polite"></div>
+      <div class="binder-empty" id="binder-empty" hidden>
+        <span class="binder-empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l4.5 4.5"/><path d="M8.2 10.8h5.2"/></svg></span>
+        <h3 id="binder-empty-title">Aucune carte trouvée</h3>
+        <p id="binder-empty-text">Essaie un autre filtre ou un autre nom.</p>
+        <button class="btn btn-ghost btn-small" id="binder-empty-reset" type="button">Afficher toutes les cartes</button>
+      </div>
+
+      <div class="collection-footer">
+        <button class="btn btn-danger-ghost btn-small" id="reset-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.8h6V7"/><path d="M6.5 7l.8 12.2h9.4L17.5 7"/><path d="M10 11v4.5"/><path d="M14 11v4.5"/></svg>
+          Réinitialiser la collection
+        </button>
+        <p>Astuce : clique sur une carte pour l’admirer en grand, même si elle te manque encore.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Projet de fan non officiel, sans affiliation avec Nintendo, Creatures, GAME FREAK ou The Pokémon Company.</p>
+    <p>Cartes : Pokémon TCG API <i>·</i> Textes FR : TCGdex <i>·</i> Visuels booster &amp; boîte : trouvés en ligne.</p>
+  </footer>
+
+  <!-- ══════════════ MOBILE NAV ══════════════ -->
+  <nav class="mobile-nav" aria-label="Navigation mobile">
+    <button class="mnav-btn is-active" type="button" data-nav="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L18.6 9.6l-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>
+      <span>Ouvrir</span>
+    </button>
+    <button class="mnav-btn" type="button" data-nav="collection">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+      <span>Collection</span>
+      <i class="mnav-count" id="mnav-collection-count">0/102</i>
+    </button>
+  </nav>
+
+  <!-- ══════════════ OPENING OVERLAY ══════════════ -->
+  <div class="opening" id="opening" data-art="charizard" role="dialog" aria-modal="true" aria-labelledby="opening-heading" hidden>
+    <div class="opening-bg" aria-hidden="true"></div>
+
+    <header class="opening-top">
+      <div class="opening-title">
+        <span class="opening-kicker">Set de Base · 1ʳᵉ Édition</span>
+        <h2 id="opening-heading">Booster n°01</h2>
+      </div>
+      <div class="opening-steps" aria-label="Étapes d'ouverture">
+        <div class="ostep is-active" data-step="1"><i>1</i><span>Déchirer</span></div>
+        <div class="oline"></div>
+        <div class="ostep" data-step="2"><i>2</i><span>Révéler</span></div>
+      </div>
+      <button class="icon-btn opening-close" id="opening-close" type="button" aria-label="Fermer l'ouverture" title="Fermer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <!-- STEP 1 : TEAR -->
+    <section class="tear-stage" id="tear-stage" aria-label="Déchirer le booster">
+      <div class="tear-copy">
+        <p class="tear-kicker">Booster scellé <i>·</i> Artwork <span id="tear-art-name">Dracaufeu</span></p>
+        <h2>Déchire le sachet</h2>
+        <p class="tear-help"><span class="only-desktop">Glisse le booster vers le haut ou </span><span class="only-touch">Glisse vers le haut ou </span>touche-le pour l’ouvrir.</p>
+      </div>
+      <div class="tear-arena">
+        <div class="tear-halo" aria-hidden="true"></div>
+        <div class="tear-ring" aria-hidden="true"></div>
+        <div class="tear-pack-wrap">
+          <button class="tear-pack" id="tear-pack" type="button" aria-label="Déchirer le booster pour découvrir les 11 cartes">
+            <span class="tear-layer tear-top"><img id="tear-top-img" src="assets/packs/pack-charizard.webp" alt="" draggable="false"></span>
+            <span class="tear-layer tear-bottom"><img id="tear-bottom-img" src="assets/packs/pack-charizard.webp" alt="" draggable="false"></span>
+            <span class="tear-flash" aria-hidden="true"></span>
+          </button>
+          <div class="tear-particles" id="tear-particles" aria-hidden="true"></div>
+        </div>
+        <div class="tear-hint" id="tear-hint">
+          <span class="tear-hint-arrows" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg></span>
+          Glisse vers le haut
+        </div>
+      </div>
+      <div class="tear-footer" aria-label="Contenu du booster">
+        <span class="odds-chip"><i class="pip pip-common"></i>6 communes</span>
+        <span class="odds-chip"><i class="pip pip-uncommon"></i>3 peu communes</span>
+        <span class="odds-chip"><i class="pip pip-rare"></i>1 rare</span>
+        <span class="odds-chip"><i class="pip pip-holo"></i>1 holo possible</span>
+        <span class="odds-chip"><i class="pip pip-energy"></i>1 énergie</span>
+      </div>
+    </section>
+
+    <!-- STEP 2 : REVEAL -->
+    <section class="reveal-stage" id="reveal-stage" aria-label="Révéler les cartes" hidden>
+      <div class="reveal-topline">
+        <div class="reveal-summary" id="reveal-summary">0 / 11 cartes révélées</div>
+        <div class="reveal-legend"><i class="pip pip-holo"></i>La dernière carte est la rare du booster</div>
+      </div>
+      <div class="reveal-deck-wrap" id="reveal-deck-wrap">
+        <div class="rare-flash" id="rare-flash" aria-hidden="true"></div>
+        <div class="rare-burst" id="rare-burst" aria-hidden="true"></div>
+        <div class="reveal-deck" id="reveal-deck"></div>
+        <div class="rare-callout" id="rare-callout" aria-live="polite"></div>
+      </div>
+      <div class="reveal-tray" id="reveal-tray" aria-hidden="true"></div>
+      <div class="reveal-footer">
+        <button class="btn btn-ghost btn-md" id="reveal-all-btn" type="button">Tout révéler</button>
+        <button class="btn btn-gold btn-md btn-reveal-next" id="reveal-next-btn" type="button">
+          <span id="reveal-next-label">Révéler la carte</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-md" id="reveal-collection-btn" type="button" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+          Voir la collection
+        </button>
+        <button class="btn btn-gold btn-md btn-open-next" id="open-next-btn" type="button" hidden>
+          <span id="open-next-label">Booster suivant</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ══════════════ CARD DETAIL MODAL ══════════════ -->
+  <div class="modal card-modal" id="card-modal" role="dialog" aria-modal="true" aria-labelledby="cm-name" hidden>
+    <div class="modal-backdrop" data-close="card"></div>
+    <div class="card-modal-shell">
+      <button class="icon-btn modal-close" type="button" data-close="card" aria-label="Fermer le détail de la carte" title="Fermer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <button class="modal-nav modal-prev" id="cm-prev" type="button" aria-label="Carte précédente" title="Carte précédente (←)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <button class="modal-nav modal-next" id="cm-next" type="button" aria-label="Carte suivante" title="Carte suivante (→)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+
+      <div class="card-modal-body">
+        <div class="cm-visual">
+          <div class="cm-aura" aria-hidden="true"></div>
+          <div class="cm-card" id="cm-card">
+            <img id="cm-img" src="" alt="">
+            <span class="holo-foil" aria-hidden="true"></span>
+            <span class="holo-glare" aria-hidden="true"></span>
+          </div>
+          <div class="cm-owned" id="cm-owned"></div>
+        </div>
+        <div class="cm-info">
+          <div class="cm-eyebrow">
+            <span>Set de Base <i>·</i> 1ʳᵉ Édition <i>·</i> 1999</span>
+            <span class="cm-num" id="cm-num">N° 004 / 102</span>
+          </div>
+          <h2 id="cm-name">Dracaufeu</h2>
+          <p class="cm-sub" id="cm-sub">Charizard</p>
+          <div class="cm-chips" id="cm-chips"></div>
+          <div class="cm-meta" id="cm-meta"></div>
+          <div class="cm-details" id="cm-details"></div>
+          <p class="cm-flavor" id="cm-flavor"></p>
+          <div class="cm-mobile-pager">
+            <button class="btn btn-ghost btn-small" type="button" data-card-step="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Précédente</button>
+            <button class="btn btn-ghost btn-small" type="button" data-card-step="1">Suivante<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+          <p class="cm-footnote">Scan original 1ʳᵉ Édition (US) <i>·</i> Texte français : TCGdex <i>·</i> Série complète : 102 cartes.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ INFO MODAL ══════════════ -->
+  <div class="modal info-modal" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-title" hidden>
+    <div class="modal-backdrop" data-close="info"></div>
+    <div class="info-shell">
+      <button class="icon-btn modal-close" type="button" data-close="info" aria-label="Fermer" title="Fermer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <p class="panel-kicker"><span>Guide</span> Le rituel du Set de Base</p>
+      <h2 id="info-title">Comment jouer</h2>
+      <div class="info-scroll">
+        <div class="info-steps">
+          <div class="info-step"><i>1</i><div><b>Choisis ton artwork</b><p>Dracaufeu, Tortank ou Florizarre : sélectionne le booster que tu veux déchirer. Le choix reste actif pour les boosters suivants.</p></div></div>
+          <div class="info-step"><i>2</i><div><b>Déchire le sachet</b><p>Glisse le booster vers le haut ou touche-le. Un booster contient 11 cartes : 6 communes, 3 peu communes, 1 rare et 1 énergie de base.</p></div></div>
+          <div class="info-step"><i>3</i><div><b>Révèle tes cartes</b><p>Touche chaque carte ou utilise « Révéler la carte ». La dernière carte est toujours la rare du booster. Les cartes sont ajoutées à ta collection dès que le sachet est déchiré.</p></div></div>
+          <div class="info-step"><i>4</i><div><b>Complète les 102 cartes</b><p>Chaque boîte contient 36 boosters, dont 12 avec une rare holo (1 chance sur 3 par booster). Les doublons sont conservés dans le classeur.</p></div></div>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-card">
+            <span class="info-card-tag">Raretés</span>
+            <div class="info-rarities">
+              <span><i class="pip pip-common"></i>Commune <b>32</b></span>
+              <span><i class="pip pip-uncommon"></i>Peu commune <b>32</b></span>
+              <span><i class="pip pip-rare"></i>Rare <b>16</b></span>
+              <span><i class="pip pip-holo"></i>Rare Holo <b>16</b></span>
+              <span><i class="pip pip-energy"></i>Énergie de base <b>6</b></span>
+            </div>
+          </div>
+          <div class="info-card">
+            <span class="info-card-tag">Dans la boîte</span>
+            <ul class="info-list">
+              <li><b>36</b> boosters scellés</li>
+              <li><b>11</b> cartes par booster</li>
+              <li><b>12</b> rares holo par boîte</li>
+              <li><b>396</b> cartes tirées par boîte</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="info-credit">
+          <h3>Sources &amp; crédits</h3>
+          <p>Ce jeu est un projet de fan, gratuit et non officiel. Les visuels appartiennent à leurs propriétaires respectifs (Nintendo, Creatures, GAME FREAK, The Pokémon Company).</p>
+          <ul>
+            <li><b>Scans des 102 cartes</b> (Set de Base 1ʳᵉ Édition, scans US d’époque) : <a href="https://pokemontcg.io/" target="_blank" rel="noopener noreferrer">Pokémon TCG API</a>.</li>
+            <li><b>Noms, attaques et textes en français</b> : <a href="https://tcgdex.dev/" target="_blank" rel="noopener noreferrer">TCGdex</a>.</li>
+            <li><b>Artworks des boosters</b> (Dracaufeu, Tortank, Florizarre), localisés en français : visuels trouvés sur <a href="https://www.monkeltcg.nl/" target="_blank" rel="noopener noreferrer">MonkelTCG</a>.</li>
+            <li><b>Boîte de 36 boosters</b> : visuel trouvé sur <a href="https://www.blazingcards.com/" target="_blank" rel="noopener noreferrer">Blazing Cards</a>.</li>
+          </ul>
+          <p class="info-thanks">Bon courage pour le 102 / 102 — et puisses-tu tirer un Dracaufeu holo dès ton premier booster.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ CONFIRM MODAL ══════════════ -->
+  <div class="modal confirm-modal" id="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text" hidden>
+    <div class="modal-backdrop" data-close="confirm"></div>
+    <div class="confirm-shell">
+      <span class="confirm-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9 16H3l9-16z"/><path d="M12 10v4.2"/><circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none"/></svg>
+      </span>
+      <h2 id="confirm-title">Recommencer à zéro&nbsp;?</h2>
+      <p id="confirm-text">Toute ta collection, tes statistiques et ta boîte en cours seront effacés. Cette action est définitive.</p>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost btn-md" type="button" data-close="confirm">Annuler</button>
+        <button class="btn btn-danger btn-md" id="confirm-reset" type="button">Oui, tout effacer</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="js/cards-data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
