@@ -395,10 +395,10 @@ export function createWorld(scene, renderer) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   };
-  const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 160, 160), {
+  const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 96, 96), {
     shader: waterShader,
-    textureWidth: 1024,
-    textureHeight: 576,
+    textureWidth: 768,
+    textureHeight: 432,
     clipBias: 0.003,
     multisample: 0,
   });
@@ -417,7 +417,7 @@ export function createWorld(scene, renderer) {
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffd9a8, 2.7);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 360;
   sun.shadow.camera.left = -70;
@@ -478,7 +478,7 @@ export function createWorld(scene, renderer) {
     [16.8, 0.04, 8], [20.5, 0.04, -20], [28, 0.04, -36], [40, 0.04, -47], [58, 0.04, -52],
   ], 170);
   const bridgeSamples = sampleCurve([
-    [58, 0, -52], [63, 0, -92], [55, 0, -135], [36, 0, -180], [8, 0, -225], [-22, 0, -276],
+    [58, 0, -52], [42, 0, -97], [26, 0, -142], [10, 0, -186], [-6, 0, -231], [-22, 0, -276],
   ], 160);
   // Smooth arch: gentle climb, long flat crown between the towers, gradual descent to the far shore (no bumps).
   for (const s of bridgeSamples) {
@@ -1223,28 +1223,78 @@ export function createWorld(scene, renderer) {
     colliders.push({ minX: -46, maxX: -42, minZ: 20.8, maxZ: 23.2, label: 'kiosk' });
   }
 
-  // hot dog cart
+  // hot dog stand (detailed)
   {
     const g = new THREE.Group();
     g.position.set(-11, 0.12, -47.6);
     const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcbc, roughness: 0.35, metalness: 0.7 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 0.95), steel);
-    body.position.y = 0.95; body.castShadow = true; g.add(body);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 1.05), new THREE.MeshStandardMaterial({ color: 0x8f2323, roughness: 0.5 }));
-    top.position.y = 1.49; g.add(top);
-    for (const sx of [-0.75, 0.75]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.12, 12), ironMat);
-      wheel.rotation.x = Math.PI / 2; wheel.position.set(sx, 0.34, 0.5); g.add(wheel);
+    const steelDark = new THREE.MeshStandardMaterial({ color: 0x8a8f92, roughness: 0.4, metalness: 0.8 });
+    // main body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.1, 1.2), steel);
+    body.position.y = 0.95; body.castShadow = true; body.receiveShadow = true; g.add(body);
+    // serving counter front
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.16, 1.4), steelDark);
+    counter.position.y = 1.5; counter.castShadow = true; g.add(counter);
+    // grill top
+    const grill = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 1.0), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.2, metalness: 0.9 }));
+    grill.position.y = 1.57; g.add(grill);
+    // hot dogs on the grill (small cylinders)
+    const dogMat = new THREE.MeshStandardMaterial({ color: 0xd97a4a, roughness: 0.6 });
+    const bunMat = new THREE.MeshStandardMaterial({ color: 0xe8c98a, roughness: 0.7 });
+    for (let i = 0; i < 4; i++) {
+      const bx = -0.7 + i * 0.47;
+      const bun = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10), bunMat);
+      bun.position.set(bx, 1.66, 0); bun.rotation.z = Math.PI / 2; g.add(bun);
+      const dog = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.3, 8), dogMat);
+      dog.position.set(bx, 1.66, 0); dog.rotation.z = Math.PI / 2; g.add(dog);
     }
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), steel);
-    pole.position.set(0, 2.4, 0); g.add(pole);
-    const umb = new THREE.Mesh(new THREE.ConeGeometry(1.9, 0.6, 10), new THREE.MeshStandardMaterial({ color: 0xc93a2c, roughness: 0.75, side: THREE.DoubleSide }));
-    umb.position.set(0, 3.55, 0); umb.castShadow = true; g.add(umb);
-    const signTex = makeSignTexture('HOT DOGS', { bg: '#f0dca8', fg: '#9e2a20', accent: '#9e2a20', border: '#9e2a20', w: 384, h: 128 });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.55), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
-    sign.position.set(0, 2.1, 0.03); g.add(sign);
+    // wheels
+    for (const sx of [-0.95, 0.95]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.14, 14), ironMat);
+      wheel.rotation.x = Math.PI / 2; wheel.position.set(sx, 0.36, 0.62); wheel.castShadow = true; g.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), steelDark);
+      hub.position.copy(wheel.position); g.add(hub);
+    }
+    // pole + umbrella
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.5, 6), steel);
+    pole.position.set(0.6, 2.35, 0); g.add(pole);
+    const umb = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.7, 12), new THREE.MeshStandardMaterial({ color: 0xc93a2c, roughness: 0.75, side: THREE.DoubleSide }));
+    umb.position.set(0.6, 3.7, 0); umb.castShadow = true; g.add(umb);
+    // main sign
+    const signTex = makeSignTexture('HOT DOGS', { bg: '#f0dca8', fg: '#9e2a20', accent: '#9e2a20', border: '#9e2a20', w: 512, h: 128 });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.62), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
+    sign.position.set(0.6, 2.85, 0.02); g.add(sign);
+    // price sign
+    const priceTex = makeSignTexture('25 $', { bg: '#9e2a20', fg: '#fff', accent: '#fff', border: '#fff', w: 256, h: 96 });
+    const price = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.42), new THREE.MeshBasicMaterial({ map: priceTex, toneMapped: false }));
+    price.position.set(1.55, 2.35, 0.72); price.rotation.y = 0.6; g.add(price);
+    // condiment bottles
+    const bottle = (color, x, z) => {
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.42, 10), new THREE.MeshStandardMaterial({ color, roughness: 0.4 }));
+      b.position.set(x, 1.78, z); g.add(b);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.09, 10), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.2 }));
+      cap.position.set(x, 2.05, z); g.add(cap);
+    };
+    bottle(0xe22b2b, -0.62, -0.55); // ketchup
+    bottle(0xf2c12b, -0.2, -0.55);  // mustard
+    bottle(0x6aa84f, 0.22, -0.55);  // relish
+    // stools
+    for (const sx of [-1.15, 1.15]) {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.5), new THREE.MeshStandardMaterial({ color: 0x4a3423, roughness: 0.8 }));
+      seat.position.set(sx, 1.56, 0.85); g.add(seat);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 6), ironMat);
+      leg.position.set(sx, 1.12, 0.85); g.add(leg);
+    }
+    // trash bin
+    const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.7, 12), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.6, metalness: 0.4 }));
+    bin.position.set(1.3, 0.75, -0.75); bin.castShadow = true; g.add(bin);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 12), ironMat);
+    lid.position.set(1.3, 1.13, -0.75); g.add(lid);
+
     propGroup.add(g);
-    colliders.push({ minX: -12.1, maxX: -9.9, minZ: -48.2, maxZ: -47.0, label: 'cart' });
+    colliders.push({ minX: -12.6, maxX: -9.4, minZ: -49.2, maxZ: -46.0, label: 'cart' });
+    // cooking zone (where the cook stands and where the player interacts)
+    colliders.push({ minX: -11.6, maxX: -10.4, minZ: -48.4, maxZ: -46.8, label: 'cookzone' });
   }
 
   // a few seagulls

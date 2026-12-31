@@ -29,6 +29,10 @@ const $ = (id) => document.getElementById(id);
 
 const SPAWN = { x: -30, z: -34, heading: 0 };
 const TAXI_SPOT = { x: 3.0, z: -34, heading: 0 };
+const HOTDOG_POS = { x: -11, z: -47.6 };
+const HOTDOG_COST = 25;
+const WATER_LEVEL = -0.42;
+const WATER_ZONE = { minX: -220, maxX: 220, minZ: -760, maxZ: 60 }; // plan d'eau exposé autour de la carte
 const GARAGE = { x: 148, z: 77.2 };
 const LOT = { x: 40.5, z: -13 };
 const BOARDWALK_MEET = { x: -30, z: -40 };
@@ -120,6 +124,8 @@ function boot() {
     shootTimer: 0, reloading: false, reloadTimer: 0, recoil: 0, lastShotAt: -10, muted: false,
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
     throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
+    hotdog: false, hotdogTimer: 0, hotdogPhase: 'none',
+    inWater: false, swimTimer: 0,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -313,8 +319,26 @@ function boot() {
     peds.push(p);
     return p;
   }
+  // Cuisinier du stand de hot-dogs : il reste à son poste et cuisine.
+  function spawnCook() {
+    const human = createPed({ jacket: 0xffffff, jacketDark: 0xe8e0d0, pants: 0x2a2a2a, shirt: 0xffffff, shoes: 0x222222, hair: 0x2a1f19, scale: 0.95 });
+    scene.add(human.root);
+    const cx = -10.9, cz = -47.4;
+    const p = {
+      kind: 'cook', human,
+      pos: new THREE.Vector3(cx, world.groundHeightAt(cx, cz), cz),
+      heading: 0, speed: 0, wait: 0, panic: 0, health: 55, dead: false, deadTime: 0,
+      cookPhase: Math.random() * 6.28, cookAngry: 0,
+    };
+    human.hitMesh.userData.entity = p;
+    human.root.position.copy(p.pos);
+    human.root.rotation.y = -p.heading;
+    peds.push(p);
+    return p;
+  }
   for (let i = 0; i < PED_ROUTES.length; i++) spawnPed(i);
   spawnPed(0, 0.55); spawnPed(6, 0.4); spawnPed(4, 0.3);
+  spawnCook();
 
   // -------------------------------------------------------------------------
   // Temp objects
@@ -404,6 +428,10 @@ function boot() {
         speed = 4.1; running = true;
       } else if (p.wait > 0) {
         p.wait -= dt;
+      } else if (p.kind === 'cook') {
+        // le cuisinier reste à son poste et cuisine en boucle
+        p.cookPhase += dt * 2.6;
+        p.cookAngry = Math.max(0, p.cookAngry - dt);
       } else {
         const wp = p.route[p.wpIndex];
         const dx = wp.x - p.pos.x, dz = wp.z - p.pos.z;
@@ -426,6 +454,15 @@ function boot() {
       p.human.root.position.copy(p.pos);
       p.human.root.rotation.y = -p.heading;
       animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
+      if (p.kind === 'cook') {
+        const h = p.human;
+        const arm = h.parts.armR;
+        const angry = p.cookAngry > 0;
+        const target = angry ? (Math.sin(time * 6) * 1.0 + 0.6) : Math.sin(p.cookPhase) * 0.9;
+        arm.rotation.x += (target - arm.rotation.x) * 0.18;
+        h.parts.armL.rotation.x += (-0.15 - h.parts.armL.rotation.x) * 0.18;
+        h.rig.rotation.z = Math.sin(p.cookPhase * 0.6) * 0.02;
+      }
     }
   }
 
@@ -1204,7 +1241,44 @@ function boot() {
       player.pos.y += (gy - player.pos.y) * Math.min(1, dt * 20);
     }
 
-    if (moving && player.grounded) {
+    // --- eau : plongée, flottaison et nage ---
+    const inWaterZone = player.pos.x >= WATER_ZONE.minX && player.pos.x <= WATER_ZONE.maxX
+                        && player.pos.z >= WATER_ZONE.minZ && player.pos.z <= WATER_ZONE.maxZ;
+    const touchingWater = player.pos.y <= WATER_LEVEL + 0.55;
+    if (inWaterZone && touchingWater && !currentVehicle) {
+      if (!S.inWater) {
+        S.inWater = true; S.swimTimer = 0; player.vy = 0; player.grounded = false;
+        S.hotdogTimer = 0;
+        // animation de plongée (bras en l'air puis entrée)
+        S.dive = 1.0;
+      }
+      S.swimTimer += dt;
+      // nage lente en surface
+      const swimSpeed = 1.5;
+      player.pos.x += moveX * swimSpeed * dt;
+      player.pos.z += moveZ * swimSpeed * dt;
+      player.pos.y = WATER_LEVEL + 0.3 + Math.sin(S.swimTimer * 5) * 0.07;
+      player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 8));
+      player.human.root.position.copy(player.pos);
+      player.human.root.rotation.y = -player.heading;
+      // animation de nage : bras qui alternent
+      const h = player.human;
+      const phase = S.swimTimer * 6;
+      h.parts.armR.rotation.x += ((Math.sin(phase) * 1.4) - h.parts.armR.rotation.x) * 0.25;
+      h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.4) - h.parts.armL.rotation.x) * 0.25;
+      h.rig.rotation.x = -0.25 + Math.sin(S.swimTimer * 3) * 0.05;
+    } else {
+      if (S.inWater) { S.inWater = false; S.dive = 0; }
+      if (S.dive && S.dive > 0) {
+        S.dive = Math.max(0, S.dive - dt * 2);
+        const h = player.human;
+        h.parts.armR.rotation.x += ((-1.5) - h.parts.armR.rotation.x) * 0.3;
+        h.parts.armL.rotation.x += ((-1.5) - h.parts.armL.rotation.x) * 0.3;
+        h.rig.rotation.x = -0.9;
+      }
+    }
+
+    if (moving && player.grounded && !S.inWater) {
       player.stepPhase += speed * Math.min(1, mag) * dt;
       const stride = player.sprinting ? 2.7 : 2.1;
       if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
@@ -1223,6 +1297,20 @@ function boot() {
       speed: moving ? speed * Math.min(1, mag) : 0, running: player.sprinting && moving, aiming,
       grounded: player.grounded, vy: player.vy, dt, time, recoil: S.recoil,
     });
+    // animation hot-dog : recevoir / voler / manger
+    if (S.hotdogTimer > 0) {
+      S.hotdogTimer = Math.max(0, S.hotdogTimer - dt);
+      const h = player.human;
+      const armR = h.parts.armR;
+      if (S.hotdogPhase === 'eat') {
+        armR.rotation.x += ((0.95 + Math.sin((1 - S.hotdogTimer / 0.9) * 3.14) * 0.3) - armR.rotation.x) * 0.25;
+        armR.rotation.z += (0.2 - armR.rotation.z) * 0.25;
+      } else {
+        armR.rotation.x += ((-0.85) - armR.rotation.x) * 0.25;
+        armR.rotation.z += (0.0 - armR.rotation.z) * 0.25;
+      }
+      h.parts.armL.rotation.x += ((-0.25) - h.parts.armL.rotation.x) * 0.25;
+    }
     S.recoil *= Math.max(0, 1 - dt * 12);
     S.flash = Math.max(0, S.flash - dt * 1.8);
     S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
@@ -1401,8 +1489,36 @@ function boot() {
   function interact() {
     if (!canPlay() || vehicleTransition) return;
     if (currentVehicle) { exitVehicle(); return; }
+    // stand de hot-dogs
+    const dx = player.pos.x - HOTDOG_POS.x, dz = player.pos.z - HOTDOG_POS.z;
+    if (Math.hypot(dx, dz) < 4.0) { interactHotDog(); return; }
     const v = S.nearVehicle || findNearestVehicle(4.2);
     if (v) enterVehicle(v);
+  }
+
+  function interactHotDog() {
+    if (S.hotdog) { eatHotDog(); return; }
+    const cook = peds.find((p) => p.kind === 'cook' && !p.dead);
+    const closeToCook = cook && Math.hypot(player.pos.x - cook.pos.x, player.pos.z - cook.pos.z) < 3.0;
+    if (S.money >= HOTDOG_COST && closeToCook) {
+      S.money -= HOTDOG_COST;
+      S.hotdog = true; S.hotdogTimer = 1.0; S.hotdogPhase = 'receive';
+      if (cook) cook.cookAngry = 0;
+      toast('Hot dog', 'Hot dog acheté — ' + HOTDOG_COST + ' $', 2000);
+    } else if (closeToCook) {
+      S.hotdog = true; S.hotdogTimer = 1.0; S.hotdogPhase = 'snatch';
+      if (cook) { cook.cookAngry = 3.5; addWanted(1); }
+      toast('Hot dog', 'Volé ! Le cuisinier crie au voleur.', 2000);
+    } else {
+      toast('Hot dog', 'Approchez le cuisinier (' + HOTDOG_COST + ' $).', 2000);
+    }
+  }
+
+  function eatHotDog() {
+    if (!S.hotdog) return;
+    S.hotdog = false; S.hotdogTimer = 0.9; S.hotdogPhase = 'eat';
+    player.health = Math.min(100, player.health + 15);
+    toast('Hot dog', 'Miam ! Santé +15', 1600);
   }
 
   function collideCurrentVehicle(dt) {
@@ -1710,7 +1826,13 @@ function boot() {
     S.nearVehicle = null;
     let prompt = '', promptExtra = false;
     if (!S.dead && !S.overlayOpen && !S.phoneOpen) {
-      if (!inV) {
+      const dxh = player.pos.x - HOTDOG_POS.x, dzh = player.pos.z - HOTDOG_POS.z;
+      const nearCart = Math.hypot(dxh, dzh) < 4.0;
+      if (nearCart) {
+        if (S.hotdog) prompt = 'Manger le hot-dog';
+        else prompt = 'Hot-dog — ' + HOTDOG_COST + ' $';
+        promptExtra = true;
+      } else if (!inV) {
         const nv = findNearestVehicle(4.2);
         S.nearVehicle = nv;
         if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
