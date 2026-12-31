@@ -1230,47 +1230,53 @@ function boot() {
 
     const gy = world.groundHeightAt(player.pos.x, player.pos.z);
 
-    // --- eau : plongée, flottaison et nage (prioritaire sur la gravité) ---
+    // --- eau : marcher dans l'eau (pieds au sol) + animation de nage ---
     const inWaterZone = player.pos.x >= WATER_ZONE.minX && player.pos.x <= WATER_ZONE.maxX
                         && player.pos.z >= WATER_ZONE.minZ && player.pos.z <= WATER_ZONE.maxZ;
-    const inWaterGround = gy <= WATER_LEVEL + 0.2;
-    if (inWaterZone && inWaterGround && !currentVehicle) {
-      if (!S.inWater) {
-        S.inWater = true; S.swimTimer = 0; player.vy = 0; player.grounded = false;
-        S.hotdogTimer = 0;
-        S.dive = 1.0;
-      }
+    const inWater = inWaterZone && gy <= WATER_LEVEL + 0.2 && !currentVehicle;
+    if (inWater && !S.inWater) {
+      S.inWater = true; S.swimTimer = 0; S.hotdogTimer = 0; S.dive = 1.0;
+    }
+    if (S.inWater && !inWater) S.inWater = false;
+    if (S.inWater) {
       S.swimTimer += dt;
-      const swimSpeed = 1.5;
-      player.pos.x += moveX * swimSpeed * dt;
-      player.pos.z += moveZ * swimSpeed * dt;
-      player.pos.y = WATER_LEVEL + 0.3 + Math.sin(S.swimTimer * 5) * 0.07;
-      if (Math.hypot(moveX, moveZ) > 0.01) {
+      // marcher normalement : la gravité ci-dessous ramène le joueur sur le sol (fond de l'eau)
+      player.grounded = true;
+      player.vy = 0;
+      // vitesse de marche un peu plus lente dans l'eau
+      const waterSpeed = speed * 0.6;
+      const h = player.human;
+      if (moving) {
         player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 8));
+        const sp = waterSpeed * Math.min(1, mag);
+        player.pos.x += (moveX / (mag || 1)) * sp * dt;
+        player.pos.z += (moveZ / (mag || 1)) * sp * dt;
+        player.stepPhase += sp * dt;
+        const stride = player.sprinting ? 2.7 : 2.1;
+        if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
+        // animation de nage : bras qui brassent l'eau
+        const phase = S.swimTimer * 7;
+        h.parts.armR.rotation.x += ((Math.sin(phase) * 1.5) - h.parts.armR.rotation.x) * 0.3;
+        h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.5) - h.parts.armL.rotation.x) * 0.3;
+        h.rig.rotation.x = -0.15 + Math.sin(S.swimTimer * 3) * 0.04;
+        // plongée au premier pas dans l'eau
+        if (S.dive && S.dive > 0) {
+          S.dive = Math.max(0, S.dive - dt * 2);
+          h.parts.armR.rotation.x = -1.6;
+          h.parts.armL.rotation.x = -1.6;
+          h.rig.rotation.x = -1.0;
+        }
+      } else {
+        h.parts.armR.rotation.x += ((0.0) - h.parts.armR.rotation.x) * 0.2;
+        h.parts.armL.rotation.x += ((0.0) - h.parts.armL.rotation.x) * 0.2;
+        h.rig.rotation.x += ((0.0) - h.rig.rotation.x) * 0.2;
       }
       player.human.root.position.copy(player.pos);
       player.human.root.rotation.y = -player.heading;
-      const h = player.human;
-      const phase = S.swimTimer * 6;
-      h.parts.armR.rotation.x += ((Math.sin(phase) * 1.4) - h.parts.armR.rotation.x) * 0.25;
-      h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.4) - h.parts.armL.rotation.x) * 0.25;
-      h.rig.rotation.x = -0.25 + Math.sin(S.swimTimer * 3) * 0.05;
-      // animation de plongée au moment d'entrer dans l'eau
-      if (S.dive && S.dive > 0) {
-        S.dive = Math.max(0, S.dive - dt * 2);
-        h.parts.armR.rotation.x = -1.5;
-        h.parts.armL.rotation.x = -1.5;
-        h.rig.rotation.x = -0.9;
-      }
-      if (moving) {
-        player.stepPhase += speed * Math.min(1, mag) * dt;
-        const stride = player.sprinting ? 2.7 : 2.1;
-        if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
-      }
       S.shootTimer = Math.max(0, S.shootTimer - dt);
+      // on saute le reste de la gravité pour rester sur le sol de l'eau
       return;
     }
-    if (S.inWater) { S.inWater = false; }
 
     if (jumpQueued && player.grounded) { player.vy = 6.6; player.grounded = false; audio.footstep(true); }
     jumpQueued = false;
