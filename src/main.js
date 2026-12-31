@@ -2483,6 +2483,7 @@ function boot() {
         const away = Math.atan2(-dx, dz);
         const diff = wrapAngle(away - v.heading);
         stepVehicle(v, dt, { throttle: 0.3, steer: clamp(diff * 1.6, -1, 1), handbrake: false }, world);
+        if (vehicleInSea(v)) { sinkCopUnit(u, v); continue; }
         continue;
       }
 
@@ -2494,6 +2495,9 @@ function boot() {
       if (u.stuck > 1.3) { u.reverse = 1.0; u.stuck = 0; }
       if (u.reverse > 0) { u.reverse -= dt; throttle = -0.85; steer = -steer; }
       stepVehicle(v, dt, { throttle, steer, handbrake: false }, world);
+      // A patrol car that drives off the waterfront goes under like the player's
+      // car instead of continuing to chase along the seabed.
+      if (vehicleInSea(v)) { sinkCopUnit(u, v); continue; }
       if (dist > 20) {
         const cap = Math.min(23, 19 + (dist - 20) * 0.06);
         if (v.speed > cap) { const k = cap / v.speed; v.vel.x *= k; v.vel.z *= k; v.speed = cap; }
@@ -4029,6 +4033,45 @@ function boot() {
   // -------------------------------------------------------------------------
   // Vehicle sinking + automatic ejection when driving into the sea
   // -------------------------------------------------------------------------
+  function vehicleInSea(v) {
+    if (!v || world.onBridge(v.pos.x, v.pos.z)) return false;
+    const wi = world.waterInfoAt(v.pos.x, v.pos.z);
+    return wi.inWater && v.pos.y < WLEVEL + 0.8;
+  }
+
+  function launchSinkingWreck(v) {
+    const h = v.heading;
+    const fx = Math.sin(h), fz = -Math.cos(h);
+    v.isPlayer = false; v.parked = false; v.sirenOn = false; v.ai = null;
+    v.sinking = true; v._destroyed = false;
+    v.vel.x += fx * 5.0; v.vel.z += fz * 5.0;
+    v.sinkT = 0;
+    v.sinkVelY = 0;
+    v.sinkRoll = (Math.random() - 0.5) * 0.5;
+    v.sinkPitch = (Math.random() < 0.5 ? -1 : 1) * (0.18 + Math.random() * 0.24);
+    v.sinkYawRate = (Math.random() - 0.5) * 0.6;
+    sinkingVehicles.push(v);
+  }
+
+  // Police units leave the active chase list as soon as they hit the water, so
+  // they stop pursuing/shooting and their sirens cut out while the wreck sinks.
+  function sinkCopUnit(u, v) {
+    if (!u || !v) return;
+    const ui = copUnits.indexOf(u);
+    if (ui >= 0) copUnits.splice(ui, 1);
+    if (u.vehicle === v) u.vehicle = null;
+    v.sirenOn = false;
+    updateSirenVisual(v, time);
+    const d = Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z);
+    if (d < 60) {
+      const k = clamp(1 - d / 60, 0.2, 1);
+      audio.noise(0.5, 0.35 * k, 850, 'lowpass', 0.7);
+      audio.noise(0.22, 0.14 * k, 1800, 'bandpass', 0.8, 0.02);
+      if (d < 35) toast('Splash', 'LCPD patrol car went under!', 2200);
+    }
+    launchSinkingWreck(v);
+  }
+
   function beginVehicleSinking(v) {
     if (!v) return;
     if (vehicleTransition) {
@@ -4036,7 +4079,6 @@ function boot() {
       vehicleTransition = null;
     }
     const h = v.heading;
-    const fx = Math.sin(h), fz = -Math.cos(h);
     const rx = Math.cos(h), rz = Math.sin(h);
 
     // Detach the driver and place them in the water beside the car.
@@ -4074,15 +4116,7 @@ function boot() {
 
     // Mark the car as a sinking wreck and give it a forward shove so it drifts
     // into deeper water while it goes down.
-    v.isPlayer = false; v.parked = false; v.sirenOn = false; v.ai = null;
-    v.sinking = true; v._destroyed = false;
-    v.vel.x += fx * 5.0; v.vel.z += fz * 5.0;
-    v.sinkT = 0;
-    v.sinkVelY = 0;
-    v.sinkRoll = (Math.random() - 0.5) * 0.5;
-    v.sinkPitch = (Math.random() < 0.5 ? -1 : 1) * (0.18 + Math.random() * 0.24);
-    v.sinkYawRate = (Math.random() - 0.5) * 0.6;
-    sinkingVehicles.push(v);
+    launchSinkingWreck(v);
     toast('Splash', 'The car is sinking — swim to the surface!', 3600);
   }
 
@@ -4143,9 +4177,7 @@ function boot() {
     // Driving off the waterfront edge into the sea: the car sinks and the
     // driver is ejected automatically. The bridge deck crosses the water
     // bounds too, even where it sits close to sea level, so never sink there.
-    const onBridgeDeck = !!world.onBridge(v.pos.x, v.pos.z);
-    const vWater = world.waterInfoAt(v.pos.x, v.pos.z);
-    if (!onBridgeDeck && vWater.inWater && v.pos.y < WLEVEL + 0.8) {
+    if (vehicleInSea(v)) {
       beginVehicleSinking(v);
       return;
     }
