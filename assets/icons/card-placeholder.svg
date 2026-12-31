@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 824">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#20314F"/>
+      <stop offset="1" stop-color="#10182B"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFCF33"/>
+      <stop offset="1" stop-color="#FFE88A"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="588" height="812" rx="34" fill="url(#bg)" stroke="#FFCF33" stroke-width="6"/>
+  <rect x="34" y="34" width="532" height="756" rx="20" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2" stroke-dasharray="10 12"/>
+  <circle cx="300" cy="390" r="128" fill="url(#shine)"/>
+  <path d="M172 390h256" stroke="#10182B" stroke-width="22"/>
+  <circle cx="300" cy="390" r="54" fill="#10182B"/>
+  <circle cx="300" cy="390" r="22" fill="#FFCF33"/>
+  <text x="300" y="640" text-anchor="middle" font-family="Arial, sans-serif" font-size="34" font-weight="700" fill="#FFCF33" letter-spacing="4">POKÉFOLIO</text>
+  <text x="300" y="680" text-anchor="middle" font-family="Arial, sans-serif" font-size="21" fill="rgba(255,255,255,.62)">Visuel indisponible</text>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "name": "Pokéfolio — Scanner & collection de cartes Pokémon",
+  "short_name": "Pokéfolio",
+  "description": "Scannez vos cartes Pokémon, brutes ou gradées, suivez leur cote et gérez votre collection.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F4F1EA",
+  "theme_color": "#10182B",
+  "icons": [
+    { "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

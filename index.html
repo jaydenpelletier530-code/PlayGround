@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10182B">
+  <meta name="description" content="Pokéfolio — Scannez vos cartes Pokémon, gradées ou non, et suivez leur cote dans une collection claire et toujours à jour.">
+  <title>Pokéfolio — Scannez. Collectionnez. Suivez la cote.</title>
+  <link rel="icon" href="./assets/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="preload" href="./assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles-views.css">
+  <link rel="stylesheet" href="./styles-overlays.css">
+</head>
+<body>
+  <a class="skip-link" href="#mainView">Aller au contenu</a>
+
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar" id="sidebar" aria-label="Navigation principale"></aside>
+    <div class="app-column">
+      <header class="mobile-topbar" id="mobileTopbar"></header>
+      <main class="main" id="mainView" tabindex="-1">
+        <div id="viewRoot"></div>
+      </main>
+      <nav class="mobile-nav" id="mobileNav" aria-label="Navigation"></nav>
+    </div>
+  </div>
+
+  <div id="overlayRoot"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <input type="file" id="fileInput" accept="image/*" hidden>
+  <noscript>
+    <div class="noscript">Pokéfolio a besoin de JavaScript pour scanner et afficher votre collection.</div>
+  </noscript>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,194 @@
+/* ==========================================================================
+   Pokéfolio — collection & marché
+   ========================================================================== */
+
+/* ---------- Collection stats ---------- */
+.stats-grid { display: grid; grid-template-columns: 1.32fr 1fr 1fr 1fr; gap: 14px; margin-bottom: 24px; }
+.stat-card {
+  position: relative; overflow: hidden; min-height: 148px; padding: 18px 19px 16px;
+  display: flex; flex-direction: column; justify-content: space-between;
+  border: 1px solid var(--line); border-radius: 24px; background: var(--surface);
+}
+.stat-card .stat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stat-card .stat-label { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.stat-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--paper); color: var(--ink); flex: none; }
+.stat-value { font-family: var(--font-display); font-weight: 700; font-size: 29px; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ink); margin-top: 13px; }
+.stat-sub { margin-top: 7px; font-size: 11.5px; font-weight: 600; color: var(--muted); line-height: 1.35; }
+.stat-sub .up { color: var(--green); font-weight: 800; }
+.stat-sub .down { color: #C23B36; font-weight: 800; }
+.stat-card.hero {
+  background:
+    radial-gradient(280px 190px at 100% 0%, rgba(61, 103, 232, 0.5), transparent 66%),
+    linear-gradient(155deg, #182540 0%, #0D1424 100%);
+  color: #fff; border-color: transparent;
+  box-shadow: 0 26px 46px -30px rgba(16, 24, 43, 0.7);
+}
+.stat-card.hero::before {
+  content: ''; position: absolute; width: 180px; height: 180px; right: -74px; bottom: -96px;
+  border-radius: 50%; border: 24px solid rgba(255, 255, 255, 0.045);
+}
+.stat-card.hero .stat-label { color: rgba(255, 255, 255, 0.5); }
+.stat-card.hero .stat-ico { background: rgba(255, 207, 51, 0.16); color: var(--yellow); }
+.stat-card.hero .stat-value { color: #fff; font-size: clamp(32px, 3vw, 40px); margin-top: 12px; }
+.stat-card.hero .stat-sub { color: rgba(255, 255, 255, 0.55); display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.stat-card.hero .delta-pill { background: rgba(255, 255, 255, 0.13); color: #fff; }
+.stat-card.hero .delta-pill.up { background: #1FBF95; color: #05261D; }
+.stat-card.hero .delta-pill.down { background: #F0766D; color: #3D0906; }
+
+/* ---------- Toolbar ---------- */
+.collection-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.filter-tabs { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 15px; background: rgba(255, 253, 248, 0.75); border: 1px solid var(--line); }
+.filter-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border: 0; border-radius: 11px;
+  background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap;
+  transition: background 0.18s, color 0.18s;
+}
+.filter-tab:hover { color: var(--ink); }
+.filter-tab.active { background: var(--ink); color: #fff; box-shadow: 0 8px 16px -10px rgba(16, 24, 43, 0.6); }
+.filter-tab .tab-count { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: rgba(16, 24, 43, 0.08); font-size: 10.5px; font-weight: 800; text-align: center; }
+.filter-tab.active .tab-count { background: rgba(255, 255, 255, 0.16); }
+.toolbar-right { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.search-field {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 13px;
+  border-radius: 14px; background: var(--surface); border: 1px solid var(--line); min-width: 220px;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.search-field:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(16, 24, 43, 0.08); }
+.search-field .icon { color: var(--muted); }
+.search-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13.5px; font-weight: 600; padding: 9px 0; }
+.search-field input::placeholder { color: var(--muted-2); font-weight: 500; }
+.search-clear { border: 0; background: transparent; padding: 4px; display: grid; place-items: center; color: var(--muted); border-radius: 8px; }
+.search-clear:hover { color: var(--ink); background: var(--paper); }
+.select-field {
+  position: relative; display: flex; align-items: center; min-height: 44px;
+  border-radius: 14px; background: var(--surface); border: 1px solid var(--line); padding: 0 10px 0 13px;
+}
+.select-field select {
+  appearance: none; -webkit-appearance: none; border: 0; outline: 0; background: transparent;
+  font-size: 13px; font-weight: 700; padding: 10px 22px 10px 0; cursor: pointer; color: var(--ink);
+}
+.select-field .icon { position: absolute; right: 10px; pointer-events: none; color: var(--muted); }
+.result-count { font-size: 12.5px; font-weight: 700; color: var(--muted); margin-left: 2px; }
+.result-count b { color: var(--ink); }
+
+/* ---------- Poké grid & cards ---------- */
+.poke-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 18px; }
+.poke-card {
+  display: flex; flex-direction: column; gap: 9px; width: 100%; padding: 9px 9px 13px;
+  border: 1px solid var(--line); border-radius: 22px; background: var(--surface); text-align: left;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s, border-color 0.22s;
+}
+.poke-card:hover { transform: translateY(-4px); border-color: var(--line-strong); box-shadow: 0 24px 42px -28px rgba(16, 24, 43, 0.42); }
+.poke-card:active { transform: translateY(-1px) scale(0.995); }
+.poke-card-media { position: relative; display: flex; align-items: center; justify-content: center; padding: 17px 16px 12px; border-radius: 16px; overflow: hidden; min-height: 222px; }
+.poke-card-media::after { content: ''; position: absolute; inset: auto 12px 0; height: 16px; border-radius: 50%; background: rgba(16, 24, 43, 0.14); filter: blur(12px); z-index: 0; }
+.poke-card-media img { position: relative; z-index: 1; width: 72%; max-width: 164px; aspect-ratio: 600 / 825; object-fit: contain; border-radius: 8px; filter: drop-shadow(0 12px 12px rgba(16, 24, 43, 0.24)); transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.poke-card:hover .poke-card-media img { transform: translateY(-4px) rotate(-1.4deg) scale(1.02); }
+.poke-card-badges { position: absolute; z-index: 2; top: 9px; left: 9px; display: flex; gap: 5px; flex-wrap: wrap; max-width: calc(100% - 54px); }
+.poke-card-qty { position: absolute; z-index: 2; top: 9px; right: 9px; min-width: 28px; padding: 4px 7px; border-radius: 8px; background: rgba(16, 24, 43, 0.86); color: #fff; font-size: 10.5px; font-weight: 800; text-align: center; backdrop-filter: blur(6px); }
+.poke-card-info { padding: 0 4px; min-width: 0; }
+.poke-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.poke-name { font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.poke-price { font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); flex: none; font-variant-numeric: tabular-nums; }
+.poke-meta { margin-top: 3px; font-size: 11.5px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poke-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 9px; }
+.type-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; color: var(--muted); letter-spacing: 0.02em; }
+.type-tag .grade-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--grade-color, #9AA0AE); }
+.gain-chip { display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 800; color: var(--green); white-space: nowrap; }
+.gain-chip.down { color: #C23B36; }
+.gain-chip.neutral { color: var(--muted); font-weight: 700; }
+
+/* ---------- Empty states ---------- */
+.empty-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  padding: 46px 24px 50px; border-radius: 26px; border: 1px dashed var(--line-strong);
+  background: rgba(255, 253, 248, 0.55);
+}
+.empty-art { position: relative; width: 132px; height: 112px; margin-bottom: 16px; }
+.empty-art .ghost-card { position: absolute; width: 62px; height: 86px; border-radius: 9px; left: 50%; top: 10px; margin-left: -31px; background: var(--surface); border: 1.5px solid var(--line-strong); box-shadow: 0 12px 22px -14px rgba(16, 24, 43, 0.4); display: grid; place-items: center; color: var(--muted-2); }
+.empty-art .ghost-card.left { transform: translateX(-30px) rotate(-13deg); }
+.empty-art .ghost-card.right { transform: translateX(30px) rotate(13deg); }
+.empty-art .ghost-card.center { z-index: 2; background: var(--yellow); border-color: transparent; color: var(--ink); width: 66px; height: 92px; margin-left: -33px; top: 8px; }
+.empty-state h3 { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
+.empty-state p { margin: 7px auto 18px; max-width: 390px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.seed-note { margin-top: 18px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11.5px; color: var(--muted-2); text-align: center; }
+
+/* ==========================================================================
+   Marché
+   ========================================================================== */
+.market-head { margin-bottom: 18px; }
+.market-badge {
+  display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); font-size: 11.5px; font-weight: 800; color: var(--muted);
+  box-shadow: 0 10px 24px -20px rgba(16, 24, 43, 0.4);
+}
+.market-badge .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #1FBF95; box-shadow: 0 0 0 4px rgba(31, 191, 149, 0.16); }
+.market-search { position: relative; margin-bottom: 24px; }
+.market-search-box {
+  display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 6px 8px 6px 18px;
+  border-radius: 21px; background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 26px 46px -36px rgba(16, 24, 43, 0.45);
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.market-search-box:focus-within { border-color: var(--ink); box-shadow: 0 0 0 4px rgba(16, 24, 43, 0.07), 0 26px 46px -36px rgba(16, 24, 43, 0.45); }
+.market-search-box > .icon { color: var(--ink); flex: none; }
+.market-search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 16px; font-weight: 600; padding: 12px 0; }
+.market-search-box input::placeholder { color: var(--muted-2); font-weight: 500; }
+.market-search-clear { border: 0; background: var(--paper); color: var(--muted); width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+.market-search-clear:hover { color: var(--ink); }
+.market-search-btn { min-height: 48px; padding-inline: 22px; border-radius: 15px; flex: none; }
+.market-suggestions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 11px; padding: 0 4px; }
+.market-suggestions span { font-size: 11.5px; font-weight: 700; color: var(--muted-2); margin-right: 2px; }
+.suggestion-chip { border: 1px solid var(--line); background: rgba(255, 253, 248, 0.64); color: var(--muted); padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; transition: all 0.16s; }
+.suggestion-chip:hover { border-color: var(--ink); color: var(--ink); background: var(--surface); }
+
+.market-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 15px; flex-wrap: wrap; }
+.market-section-head h2 { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
+.market-section-head p { margin-top: 3px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.market-section-side { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+
+.market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(204px, 1fr)); gap: 17px; }
+.market-card {
+  display: flex; flex-direction: column; padding: 9px 9px 11px; border-radius: 22px;
+  background: var(--surface); border: 1px solid var(--line);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s, border-color 0.22s;
+}
+.market-card:hover { transform: translateY(-4px); border-color: var(--line-strong); box-shadow: 0 24px 42px -28px rgba(16, 24, 43, 0.42); }
+.market-main { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
+.market-main .poke-card-media { min-height: 228px; }
+.market-info { padding: 2px 4px 0; }
+.market-name-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.market-name { font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.market-price { font-family: var(--font-display); font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); flex: none; font-variant-numeric: tabular-nums; }
+.market-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.market-meta { font-size: 11.5px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.trend-chip { display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 800; white-space: nowrap; color: var(--green); flex: none; }
+.trend-chip.down { color: #C23B36; }
+.trend-chip.flat { color: var(--muted-2); }
+.market-add {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 38px; margin-top: 9px;
+  border: 1px solid var(--line); border-radius: 12px; background: rgba(244, 241, 234, 0.6);
+  font-size: 12.5px; font-weight: 800; color: var(--ink); transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+.market-add:hover { background: var(--ink); border-color: var(--ink); color: #fff; }
+.market-card.is-owned .market-add { background: var(--yellow-soft); border-color: transparent; }
+.market-card.is-owned .market-add:hover { background: var(--ink); color: #fff; }
+
+.skeleton-card { border-radius: 22px; background: var(--surface); border: 1px solid var(--line); padding: 9px 9px 11px; }
+.skeleton { position: relative; overflow: hidden; border-radius: 12px; background: #ECE7DD; }
+.skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent); animation: shimmer 1.35s infinite; }
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+.skeleton-media { aspect-ratio: 1 / 1.05; border-radius: 16px; }
+.skeleton-line { height: 12px; margin: 11px 4px 0; border-radius: 6px; }
+.skeleton-line.short { width: 52%; }
+.skeleton-line.tiny { width: 34%; height: 10px; }
+.skeleton-btn { height: 38px; margin-top: 12px; border-radius: 12px; }
+.market-error {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 18px; margin-bottom: 16px;
+  border-radius: 18px; background: var(--red-soft); border: 1px solid #F3CFCB; color: #8F2929; font-size: 13px; font-weight: 600;
+}
+.market-error .btn { margin-left: auto; }
+.market-loading-note { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.spin { animation: spin 0.9s linear infinite; }
+.market-disclaimer { display: flex; align-items: flex-start; gap: 7px; margin-top: 20px; font-size: 11.5px; line-height: 1.5; color: var(--muted-2); }
+.market-disclaimer .icon { margin-top: 1px; flex: none; }
