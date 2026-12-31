@@ -233,6 +233,10 @@ function boot() {
     swimming: false, underwater: false, swimPhase: 0, swimHintShown: false,
     oxygen: OXYGEN_MAX, drowning: false, drownToast: false, drownHitTimer: 0,
     hasRod: false, fishCaught: 0, giantCaught: 0,
+    libertyDay: 0, libertyArticles: [], libertyActivity: {
+      fishCaught: 0, giantCaught: 0, hotdogsBought: 0, hotdogsEaten: 0,
+      hotdogsStolen: 0, missionsDone: 0, shots: 0, deaths: 0,
+    },
     fishing: {
       active: false, phase: 'idle', timer: 0, wait: 0, progress: 0, tension: 0,
       targetX: 0, targetZ: 0, fish: null, catchTimer: 0, castT: 0, reelHold: 0,
@@ -840,6 +844,7 @@ function boot() {
       audio.tone(392, 0.5, 'triangle', 0.1, 0.2);
       toast('Prise légendaire', `${spec.name} ! ${spec.length.toFixed(2)} m · ${spec.weightVal.toFixed(1)} kg — SILURE GÉANT !`, 5400);
       S.giantCaught++;
+      trackLibertyActivity('giantCaught');
       S.shake = Math.max(S.shake, 0.26);
     } else {
       audio.tone(660, 0.12, 'triangle', 0.07);
@@ -848,6 +853,7 @@ function boot() {
       S.shake = Math.max(S.shake, 0.1);
     }
     S.fishCaught++;
+    trackLibertyActivity('fishCaught');
   }
 
   function finishCatch() {
@@ -1342,6 +1348,8 @@ function boot() {
     S.hotdogAction = 'receive';
     S.hotdogActionTimer = 0.8;
     S.hotdogActionDuration = 0.8;
+    if (source === 'bought') trackLibertyActivity('hotdogsBought');
+    if (source === 'stolen') trackLibertyActivity('hotdogsStolen');
     playerHotDogMesh.visible = true;
     playerHotDogMesh.scale.setScalar(0.8);
     audio.tone(660, 0.07, 'triangle', 0.05);
@@ -1379,6 +1387,7 @@ function boot() {
           S.hotdog = false;
           S.hotdogSource = null;
           S.hotdogPending = false;
+          trackLibertyActivity('hotdogsEaten');
         }
       }
       if (S.eatTimer >= 0.6) {
@@ -2742,7 +2751,7 @@ function boot() {
       setVehicleDoor(vehicleTransition.v, vehicleTransition.side, false);
       vehicleTransition = null;
     }
-    S.dead = true; S.deaths++; S.deathTimer = 2.9;
+    S.dead = true; S.deaths++; trackLibertyActivity('deaths'); S.deathTimer = 2.9;
     S.swimming = false;
     stopFishing(true);
     S.punchTimer = 0; S.punchCooldown = 0; S.punchHitDone = false; S.punchTarget = null;
@@ -2810,7 +2819,7 @@ function boot() {
   function fireWeapon() {
     if (S.dead || currentVehicle || S.reloading || S.shootTimer > 0 || S.overlayOpen || S.fishing.active) return;
     if (player.ammo <= 0) { audio.dryFire(); S.shootTimer = 0.3; startReload(); return; }
-    player.ammo--; S.shots++; S.shootTimer = 0.165; S.recoil = 1; S.lastShotAt = time;
+    player.ammo--; S.shots++; trackLibertyActivity('shots'); S.shootTimer = 0.165; S.recoil = 1; S.lastShotAt = time;
     S.shake = Math.max(S.shake, 0.05);
     audio.gunshot();
     panicPeds(player.pos.x, player.pos.z, 20);
@@ -3080,6 +3089,7 @@ function boot() {
     cleanupMission(m);
     mission.active = false;
     S.money += m.reward; S.missionsDone++;
+    trackLibertyActivity('missionsDone');
     player.reserve = Math.min(MAX_RESERVE, player.reserve + 24);
     audio.missionComplete();
     showBanner('MISSION PASSED', m.title, `+$${m.reward}`, 2900);
@@ -4707,6 +4717,44 @@ function boot() {
     renderPhone();
   }
 
+  function getLibertyDay() {
+    return Math.floor((time / 60) * 0.4); // 60 real seconds = 24 in-game minutes
+  }
+
+  function trackLibertyActivity(key, amount = 1) {
+    if (!S.libertyActivity || !(key in S.libertyActivity)) return;
+    S.libertyActivity[key] += amount;
+  }
+
+  function publishLibertyNews(day) {
+    if (S.libertyArticles.some((article) => article.day === day)) return;
+    const a = S.libertyActivity;
+    const stories = [];
+    if (a.missionsDone) stories.push(`${a.missionsDone} mission${a.missionsDone === 1 ? '' : 's'} menée${a.missionsDone === 1 ? '' : 's'} à bien`);
+    if (a.hotdogsStolen) stories.push(`${a.hotdogsStolen} vol${a.hotdogsStolen === 1 ? '' : 's'} au stand de hot-dogs`);
+    if (a.hotdogsBought) stories.push(`${a.hotdogsBought} hot-dog${a.hotdogsBought === 1 ? '' : 's'} acheté${a.hotdogsBought === 1 ? '' : 's'}`);
+    if (a.hotdogsEaten) stories.push(`${a.hotdogsEaten} repas terminé${a.hotdogsEaten === 1 ? '' : 's'}`);
+    if (a.giantCaught) stories.push(`${a.giantCaught} silure${a.giantCaught === 1 ? '' : 's'} géant${a.giantCaught === 1 ? '' : 's'} remonté${a.giantCaught === 1 ? '' : 's'}`);
+    if (a.fishCaught) stories.push(`${a.fishCaught} prise${a.fishCaught === 1 ? '' : 's'} rapportée${a.fishCaught === 1 ? '' : 's'} au quai`);
+    if (a.shots) stories.push(`${a.shots} coup${a.shots === 1 ? '' : 's'} de feu enregistré${a.shots === 1 ? '' : 's'} en ville`);
+    if (a.deaths) stories.push(`${a.deaths} avertissement${a.deaths === 1 ? '' : 's'} mortel${a.deaths === 1 ? '' : 's'} pour le protagoniste`);
+
+    const body = stories.length
+      ? `Édition du jour ${day + 1}. Les autorités locales confirment : ${stories.join(', ')} ont rythmé cette journée sur le waterfront. Nouvelles vérifications attendues dès demain.`
+      : `Édition du jour ${day + 1}. Une journée relativement calme sur le waterfront. Les habitants ont toutefois signalé une présence inhabituelle près des quais — notre équipe poursuit ses vérifications.`;
+
+    S.libertyArticles.unshift({ day, title: `Liberty News — Jour ${day + 1}`, from: 'Liberty News', time: day === S.libertyDay ? 'TODAY' : `J${day + 1}`, badge: day === S.libertyDay ? 'NEW' : 'READ', body });
+  }
+
+  function updateLibertyNews() {
+    const day = getLibertyDay();
+    if (day !== S.libertyDay) {
+      publishLibertyNews(S.libertyDay);
+      S.libertyDay = day;
+      Object.keys(S.libertyActivity).forEach((key) => { S.libertyActivity[key] = 0; });
+    }
+  }
+
   function phoneMessages() {
     const list = [];
     if (mission.active) {
@@ -4720,6 +4768,9 @@ function boot() {
     }
     if (S.storyComplete) {
       list.push({ title: 'The Waterfront Is Yours', from: 'Little Vinny', time: 'NOW', badge: 'NEW', body: 'Four jobs. One golden evening. Liberty City is yours to roam. Enjoy the evening, my friend.' });
+    }
+    for (const article of S.libertyArticles) {
+      list.push({ title: article.title, from: article.from, time: article.time, badge: article.badge, body: article.body });
     }
     if (!list.length) {
       list.push({ title: 'Welcome to Liberty City', from: 'Little Vinny', time: 'NEW', badge: 'NEW', body: 'Fresh off the boat, huh? Come find me by the bench on the boardwalk in Castle Gardens.' });
@@ -5217,7 +5268,10 @@ function boot() {
         }
       }
       time += dt;
-      if (S.started) updateSinkingVehicles(dt);
+      if (S.started) {
+        updateSinkingVehicles(dt);
+        updateLibertyNews();
+      }
       if (!S.started) {
         updateIdleCamera();
         updateAmbient(dt);
