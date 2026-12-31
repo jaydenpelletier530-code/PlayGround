@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#071a1c">
+  <meta name="description" content="Serpentis 3D — Incarnez un naga légendaire, chassez les serpents rivaux et dévorez-les pour régner sur la Vallée d'Émeraude.">
+  <title>Serpentis 3D — Chasse. Dévoore. Règne.</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071a1c'/%3E%3Cpath d='M15 44c0-11 9-17 18-17 5 0 8-2 8-5s-3-5-8-5c-3 0-5 1-7 3l-5-6c3-4 7-6 13-6 10 0 17 6 17 15 0 9-7 14-17 14-6 0-9 2-9 6 0 3 3 5 7 5 4 0 7-1 10-3l4 7c-4 3-9 4-15 4-9 0-16-5-16-12z' fill='%235ff5d0'/%3E%3Ccircle cx='24' cy='20' r='2.4' fill='%23ffe08a'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/CinzelDecorative-900.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/Outfit-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body class="state-title">
+  <main id="app">
+    <canvas id="game-canvas" aria-label="Scène 3D du jeu Serpentis"></canvas>
+
+    <!-- Plein écran & effets -->
+    <div id="speedlines" aria-hidden="true"></div>
+    <div id="vignette" aria-hidden="true"></div>
+    <div id="damage-flash" aria-hidden="true"></div>
+
+    <!-- Étiquettes des rivaux et nombres flottants -->
+    <div id="labels" class="labels-layer" aria-hidden="true"></div>
+    <div id="float-layer" class="float-layer" aria-hidden="true"></div>
+
+    <!-- Interface de jeu -->
+    <div id="hud" class="hud" aria-hidden="true">
+      <header class="hud-top">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="22" fill="rgba(7,26,28,.55)" stroke="rgba(255,224,138,.4)" stroke-width="1"/>
+            <path d="M12 32c0-8 6.5-12.5 13.5-12.5 4 0 6-1.5 6-3.8s-2.2-3.8-6-3.8c-2.2 0-4 .8-5.3 2.2l-3.7-4.4c2.3-2.8 5.3-4.2 9.6-4.2 7.5 0 12.8 4.4 12.8 10.8 0 6.7-5.2 10.4-12.8 10.4-4.5 0-6.8 1.5-6.8 4.4 0 2.2 2.2 3.7 5.2 3.7 3 0 5.2-.8 7.5-2.3l3 5.2c-3 2.2-6.8 3-11.2 3-6.8 0-11.8-3.7-11.8-8.7z" fill="#5ff5d0"/>
+            <circle cx="18.8" cy="14.6" r="1.8" fill="#ffe08a"/>
+          </svg>
+          <div class="brand-copy">
+            <span class="brand-name">SERPENTIS</span>
+            <span class="brand-sub">Vallée d'Émeraude</span>
+          </div>
+        </div>
+
+        <section class="objective" aria-label="Objectif : terrasser 5 serpents rivaux">
+          <div class="objective-ring" aria-hidden="true">
+            <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="ring-bg"/><circle cx="18" cy="18" r="15" class="ring-fill" id="objective-ring-fill"/></svg>
+            <span class="objective-fang" aria-hidden="true">◆</span>
+          </div>
+          <div class="objective-body">
+            <div class="objective-head">
+              <span class="objective-kicker">Chasse Alpha</span>
+              <span class="objective-count"><strong id="kill-count">0</strong> / 5</span>
+            </div>
+            <div class="pips" id="kill-pips" aria-hidden="true">
+              <i class="pip"></i><i class="pip"></i><i class="pip"></i><i class="pip"></i><i class="pip"></i>
+            </div>
+            <div class="objective-sub" id="objective-sub">Terrassez les serpents rivaux</div>
+          </div>
+        </section>
+
+        <div class="hud-right">
+          <div class="score-card">
+            <span class="score-label">Score</span>
+            <span class="score-value" id="score">0</span>
+            <span class="score-combo" id="combo">Série ×2</span>
+          </div>
+        </div>
+      </header>
+
+      <div class="hud-bottom">
+        <section class="status-card" aria-label="État du naga">
+          <div class="status-emblem" aria-hidden="true">
+            <svg viewBox="0 0 64 64">
+              <defs>
+                <radialGradient id="emblemGlow" cx="50%" cy="40%" r="65%">
+                  <stop offset="0%" stop-color="#1b6d64"/><stop offset="100%" stop-color="#07191b"/>
+                </radialGradient>
+              </defs>
+              <circle cx="32" cy="32" r="30" fill="url(#emblemGlow)" stroke="rgba(95,245,208,.5)" stroke-width="1.5"/>
+              <path d="M18 45c0-11 8.5-17 18-17 5.2 0 8.2-2 8.2-5.2 0-3.1-3-5.2-8.2-5.2-3 0-5.4 1.1-7.2 3.1l-5-5.8c3.2-3.6 7.2-5.5 13.2-5.5 9.8 0 16.8 5.8 16.8 14 0 8.8-7 13.7-16.8 13.7-6 0-9 2.2-9 6 0 3 3 5 7.2 5 4 0 7-1.2 10-3.2l4.2 6.8c-4 3-9.2 4.2-15 4.2-9.2 0-17-5-17-12.9z" fill="#5ff5d0"/>
+              <circle cx="27.3" cy="16.8" r="2.5" fill="#ffe08a"/>
+              <path d="M44 11l4.6 5.6-5.8 1.4z" fill="#ffe08a"/>
+            </svg>
+          </div>
+          <div class="status-body">
+            <div class="status-head">
+              <span class="status-rank" id="player-rank">Naga naissant</span>
+              <span class="status-length"><strong id="length-val">12</strong> anneaux</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">PV</span>
+              <div class="bar hp"><i id="hp-fill"></i><span class="bar-value" id="hp-text">100</span></div>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Élan</span>
+              <div class="bar energy"><i id="energy-fill"></i><span class="bar-value bar-value-right" id="energy-text">Prêt</span></div>
+            </div>
+          </div>
+        </section>
+
+        <div class="controls-hint" aria-hidden="true">
+          <span class="hint-item"><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd><em>Diriger</em></span>
+          <span class="hint-sep"></span>
+          <span class="hint-item"><kbd class="kbd-wide">Espace</kbd><em>Élan</em></span>
+          <span class="hint-sep"></span>
+          <span class="hint-item"><kbd>Échap</kbd><em>Pause</em></span>
+        </div>
+
+        <section class="minimap-card" aria-label="Carte du domaine">
+          <div class="minimap-head">
+            <span class="minimap-title">Carte du domaine</span>
+            <span class="minimap-north">N</span>
+          </div>
+          <canvas id="minimap" width="420" height="300"></canvas>
+          <div class="minimap-legend">
+            <span><i class="lg you"></i>Vous</span>
+            <span><i class="lg rival"></i>Rivaux</span>
+            <span><i class="lg sap"></i>Sève</span>
+          </div>
+        </section>
+      </div>
+
+      <div id="feed" class="feed" aria-live="polite"></div>
+
+      <div id="banner" class="banner" aria-live="polite">
+        <span class="banner-wing left"></span>
+        <div class="banner-core">
+          <span class="banner-kicker" id="banner-kicker">Serpent terrassé</span>
+          <strong class="banner-title" id="banner-title">Vipère Émeraude</strong>
+          <span class="banner-sub" id="banner-sub">+140 points</span>
+        </div>
+        <span class="banner-wing right"></span>
+      </div>
+
+      <div id="tip" class="tip">
+        <span class="tip-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.2h6L9.8 22l8.7-11.5h-6.2z" fill="currentColor"/></svg>
+        </span>
+        <span id="tip-text"><strong>Maintiens Espace</strong> pour charger et mordre les serpents rivaux.</span>
+      </div>
+
+      <div id="boundary-warning" class="boundary-warning">Les brumes vous repoussent vers la vallée</div>
+    </div>
+
+    <!-- Commandes tactiles -->
+    <div id="touch-ui" class="touch-ui" aria-hidden="true">
+      <div id="joystick" class="joystick" aria-label="Joystick de direction">
+        <span class="joystick-arrows" aria-hidden="true">‹ &nbsp; ›</span>
+        <div id="joystick-knob" class="joystick-knob"></div>
+      </div>
+      <button id="btn-dash" class="dash-btn" type="button" aria-label="Élan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4.5 13.2h6L9.8 22l8.7-11.5h-6.2z" fill="currentColor"/></svg>
+        <span>Élan</span>
+      </button>
+    </div>
+
+    <!-- Écran titre -->
+    <section id="screen-title" class="screen title-screen">
+      <div class="title-frame" aria-hidden="true"></div>
+      <div class="title-content">
+        <p class="eyebrow"><span class="eyebrow-line"></span>La légende des terres oubliées<span class="eyebrow-line"></span></p>
+        <h1 class="title-logo" aria-label="Serpentis">
+          <span class="logo-main">Serpent</span><span class="logo-accent">is</span>
+        </h1>
+        <p class="title-tagline">Chasse<span>·</span>Dévore<span>·</span>Règne</p>
+        <p class="title-desc">Dans la Vallée d'Émeraude, seuls les serpents les plus rusés règnent. Guidez votre naga, dévorez la sève sacrée et terrassez vos rivaux pour vous repaître de leur chair.</p>
+
+        <div class="title-actions">
+          <button id="btn-play" class="btn btn-primary" type="button" aria-label="Play">
+            <span class="btn-shine" aria-hidden="true"></span>
+            <span class="btn-label">Commencer la chasse</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="record-pill">
+            <span class="record-label">Record</span>
+            <strong id="title-best">0</strong>
+          </div>
+        </div>
+
+        <ol class="how-list">
+          <li>
+            <span class="how-num">I</span>
+            <div><strong>Conduisez le naga</strong><p>Filez sur la terre, contournez les ruines et gardez le cap.</p></div>
+          </li>
+          <li>
+            <span class="how-num">II</span>
+            <div><strong>Dévorez la sève</strong><p>Chaque orbe doré allonge votre corps et restaure vos forces.</p></div>
+          </li>
+          <li>
+            <span class="how-num">III</span>
+            <div><strong>Terrassez les rivaux</strong><p>Chargez avec l'Élan, mordez leurs anneaux et festoyez de leur chair.</p></div>
+          </li>
+        </ol>
+
+        <div class="title-controls" aria-hidden="true">
+          <span><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> ou <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> Diriger</span>
+          <span><kbd class="kbd-wide">Espace</kbd> Élan</span>
+          <span><kbd>Échap</kbd> Pause</span>
+        </div>
+      </div>
+      <footer class="title-footer">
+        <span>5 serpents à terrasser</span><i></i><span>Monde ouvert 3D</span><i></i><span>Partie solo</span>
+      </footer>
+    </section>
+
+    <!-- Pause -->
+    <section id="screen-pause" class="screen modal-screen hidden" aria-label="Pause">
+      <div class="modal-card">
+        <span class="modal-kicker">Halte du chasseur</span>
+        <h2 class="modal-title">Pause</h2>
+        <p class="modal-desc">La vallée retient son souffle. Reprenez la chasse quand vous êtes prêt.</p>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn btn-primary" type="button"><span class="btn-label">Reprendre la chasse</span></button>
+          <button id="btn-restart" class="btn btn-ghost" type="button">Recommencer</button>
+          <button id="btn-quit" class="btn btn-text" type="button">Retour à l'accueil</button>
+        </div>
+        <div class="modal-controls" aria-hidden="true">
+          <span><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> Diriger</span>
+          <span><kbd class="kbd-wide">Espace</kbd> Élan</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fin de partie -->
+    <section id="screen-end" class="screen modal-screen hidden" aria-label="Fin de partie">
+      <div class="modal-card end-card">
+        <span class="modal-kicker" id="end-kicker">La chasse s'achève</span>
+        <h2 class="modal-title" id="end-title">Règne sans partage</h2>
+        <p class="modal-desc" id="end-desc">Vous avez terrassé les cinq grands serpents de la vallée.</p>
+        <div class="end-stats">
+          <div><span>Score</span><strong id="end-score">0</strong></div>
+          <div><span>Serpents terrassés</span><strong id="end-kills">0</strong></div>
+          <div><span>Anneaux</span><strong id="end-length">0</strong></div>
+          <div><span>Durée</span><strong id="end-time">0:00</strong></div>
+        </div>
+        <div class="end-record" id="end-record">Nouveau record personnel !</div>
+        <div class="modal-actions">
+          <button id="btn-end-primary" class="btn btn-primary" type="button"><span class="btn-label">Rejouer</span></button>
+          <button id="btn-end-secondary" class="btn btn-ghost" type="button">Retour à l'accueil</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Boutons utilitaires globaux -->
+    <div class="utility-buttons">
+      <button id="btn-pause" class="icon-btn hidden" type="button" aria-label="Pause">
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+      </button>
+      <button id="btn-sound" class="icon-btn" type="button" aria-label="Couper le son" aria-pressed="false">
+        <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" fill="currentColor"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8M18.2 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" fill="currentColor"/><path d="M15.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <!-- Chargement -->
+    <div id="loading" class="loading">
+      <div class="loading-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><path d="M14 45c0-11 8.5-17 18-17 5.2 0 8.2-2 8.2-5.2 0-3.1-3-5.2-8.2-5.2-3 0-5.4 1.1-7.2 3.1l-5-5.8c3.2-3.6 7.2-5.5 13.2-5.5 9.8 0 16.8 5.8 16.8 14 0 8.8-7 13.7-16.8 13.7-6 0-9 2.2-9 6 0 3 3 5 7.2 5 4 0 7-1.2 10-3.2l4.2 6.8c-4 3-9.2 4.2-15 4.2-9.2 0-17-5-17-12.9z" fill="#5ff5d0"/><circle cx="23.3" cy="16.8" r="2.5" fill="#ffe08a"/></svg>
+      </div>
+      <span class="loading-text">Éveil de la vallée</span>
+      <div class="loading-bar"><i></i></div>
+      <p class="loading-error" id="loading-error" hidden>Impossible de charger la scène 3D. Activez WebGL puis rechargez la page.</p>
+    </div>
+  </main>
+
+  <noscript>
+    <div class="noscript">Serpentis a besoin de JavaScript et de WebGL pour s'éveiller.</div>
+  </noscript>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
