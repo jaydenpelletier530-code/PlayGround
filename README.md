@@ -39,13 +39,18 @@ npm run build    # production bundle in dist/
 | `G` / `T` | Open hood / trunk (near a stopped car) | Open hood / trunk |
 | `Tab` / `Q` | Open old phone menu | Open old phone menu |
 | `F` / left click | Shoot (right-click aims) | Horn |
-| `Shift` | Sprint | — |
-| `Space` | Jump | Handbrake |
+| `Shift` | Sprint / fast swim | — |
+| `Space` | Jump / swim up | Handbrake |
+| `C` or `Ctrl` | Dive underwater (look down + move also dives) | — |
 | `R` | Reload | — |
 | `H` / `M` | Horn / mute | Horn / mute |
 | `Esc` / `P` | Pause (or close / back in phone) | Pause |
 
 On phones and tablets, use the on-screen joystick and the `PHONE`, `FIRE`, `JUMP`, and `ENTER` buttons.
+
+### Swimming & the sea
+
+Walk off the Castle Gardens waterfront past the shallows and the character switches to swimming. Hold `Space` to rise and `C` to dive (or look down and swim forward); tilt the view underwater with the mouse. The sea bed drops to a deep basin holding coral, kelp, swaying schools of sardines, blue fish and yellow tangs, plus a prowling great white shark. All fish, the shark, the sea bed and particles are generated procedurally in code (`src/ocean.js`) — no external 3D models. Underwater the camera fogs to a deep teal, light shifts, and bubbles drift past.
 
 ### Old phone
 
@@ -59,6 +64,7 @@ Press `Tab` (or `Q`, or the touch `PHONE` button) to bring up the retro Badger M
 - Detailed vehicles with animated doors on entry / exit, opening hoods with engine bays, trunks with cargo, and working lights
 - Retro GTA IV-style phone menu with phonebook, messages, mission log, dialer, and settings
 - Realistic animated water shader with swell, ripples, reflections, and sparkle
+- Swimming, diving and underwater exploration with procedural fish schools, reefs, kelp, bubbles and an animated great white shark
 - Four connected missions with banners, toasts, objective markers, and a story-complete screen
 - Wanted system with pursuing LCPD units, siren audio, and evasion countdown
 - Live minimap (including the far shore), money / ammo / health / speed HUD, and responsive mobile touch controls

@@ -598,6 +598,52 @@ export function animateHumanoid(h, state) {
   rig.rotation.z = moving ? Math.sin(h.phase) * 0.015 : 0;
 }
 
+/**
+ * Animate a humanoid swimming horizontally (body prone, head forward).
+ * state: { phase, speed, ascend, descend, turning, pitch, dt }
+ */
+export function animateSwimming(h, state) {
+  const dt = Math.min(state.dt || 0.016, 0.05);
+  const { armL, armR, legL, legR, torsoGroup, headGroup } = h.parts;
+  const rig = h.rig || h.parts.rig;
+  const phase = state.phase || 0;
+  const k = Math.min(1, dt * 9);
+  const kFast = Math.min(1, dt * 13);
+  const moving = (state.speed || 0) > 0.05;
+
+  // Body horizontal (head toward -Z). Pitch up/down with vertical movement.
+  const vertical = state.ascend ? 0.30 : state.descend ? -0.28 : 0;
+  const targetX = -Math.PI / 2 + vertical + Math.sin(phase * 0.5) * 0.025;
+  rig.rotation.x += (targetX - rig.rotation.x) * k;
+  rig.rotation.z += ((state.turning || 0) * 0.22 - rig.rotation.z) * k;
+  rig.position.y += (0 - rig.position.y) * k;
+  // Recentrer le corps allongé autour de player.pos (les pieds sont à l'origine du rig).
+  rig.position.z += (0.9 - rig.position.z) * k;
+
+  // Freestyle arm stroke: arms sweep over the head then pull back.
+  const stroke = (p) => 2.25 + Math.sin(p) * 1.05;
+  armR.rotation.x += (stroke(phase) - armR.rotation.x) * kFast;
+  armL.rotation.x += (stroke(phase + Math.PI) - armL.rotation.x) * kFast;
+  armR.rotation.z += ((0.30 + Math.cos(phase) * 0.22) - armR.rotation.z) * k;
+  armL.rotation.z += ((-0.30 - Math.cos(phase + Math.PI) * 0.22) - armL.rotation.z) * k;
+  armR.rotation.y += (0 - armR.rotation.y) * k;
+  armL.rotation.y += (0 - armL.rotation.y) * k;
+
+  // Flutter kick: legs alternate up/down.
+  const kickAmp = moving ? 0.36 : 0.14;
+  const kick = Math.sin(phase * 2.15) * kickAmp;
+  legR.rotation.x += (kick - legR.rotation.x) * kFast;
+  legL.rotation.x += (-kick - legL.rotation.x) * kFast;
+  legR.rotation.z += (0.03 - legR.rotation.z) * k;
+  legL.rotation.z += (-0.03 - legL.rotation.z) * k;
+
+  // Torso rolls gently side to side; head lifts to look ahead.
+  torsoGroup.rotation.y += (Math.sin(phase) * 0.14 - torsoGroup.rotation.y) * k;
+  torsoGroup.rotation.x += (0 - torsoGroup.rotation.x) * k;
+  headGroup.rotation.x += ((0.72 + (state.pitch || 0) * 0.25) - headGroup.rotation.x) * k;
+  headGroup.rotation.y += (0 - headGroup.rotation.y) * k;
+}
+
 export function getMuzzleWorld(h, out = new THREE.Vector3()) {
   h.root.updateMatrixWorld(true);
   out.set(0, -0.95, -0.02);

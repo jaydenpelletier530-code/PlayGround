@@ -6,7 +6,8 @@ import '@fontsource/barlow-condensed/800.css';
 import './style.css';
 import * as THREE from 'three';
 import { createWorld, WORLD } from './world.js';
-import { createHumanoid, animateHumanoid, createPed, createEnemy, getMuzzleWorld } from './character.js';
+import { createHumanoid, animateHumanoid, animateSwimming, createPed, createEnemy, getMuzzleWorld } from './character.js';
+import { createOceanLife } from './ocean.js';
 import {
   createVehicle, stepVehicle, updateSirenVisual, spawnTrafficVehicle, stepTrafficVehicle,
   setVehiclePart, setVehicleDoor, updateVehicleParts,
@@ -105,6 +106,8 @@ function boot() {
   camera.position.set(-4, 4.8, -6);
 
   const world = createWorld(scene, renderer);
+  const WLEVEL = world.WATER_LEVEL;
+  const ocean = createOceanLife(scene, world);
   const audio = new GameAudio();
   const minimap = new Minimap(el.minimapCanvas);
 
@@ -124,6 +127,7 @@ function boot() {
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
     throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
     hotdog: false, hotdogTimer: 0, hotdogPhase: 'none',
+    swimming: false, underwater: false, swimPhase: 0, swimHintShown: false,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -770,6 +774,7 @@ function boot() {
       vehicleTransition = null;
     }
     S.dead = true; S.deaths++; S.deathTimer = 2.9;
+    S.swimming = false;
     player.inVehicle = false;
     audio.death(); audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
     if (currentVehicle) {
@@ -795,6 +800,7 @@ function boot() {
     S.dead = false; S.deathTimer = 0; S.flash = 0;
     player.health = 100; player.armor = 0; player.ammo = MAG_SIZE; player.reserve = Math.max(player.reserve, 48);
     player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
+    S.swimming = false;
     player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
     player.human.dead = false; player.human.root.visible = true;
     cameraYaw = player.heading; cameraPitch = 0.07;
@@ -1216,6 +1222,76 @@ function boot() {
     const moveZ = fwdZ * mz + rightZ * mx;
     const mag = Math.hypot(moveX, moveZ);
     const moving = mag > 0.08;
+
+    // --- Nage : surface, plongée et exploration sous-marine ---
+    const waterInfo = world.waterInfoAt(player.pos.x, player.pos.z);
+    const onBridgeDeck = !!world.onBridge(player.pos.x, player.pos.z) && player.pos.y > WLEVEL + 0.25;
+    if (!S.swimming && waterInfo.inWater && waterInfo.depth > 1.12 && !currentVehicle &&
+        !onBridgeDeck && player.pos.y <= WLEVEL + 1.0) {
+      S.swimming = true;
+      S.swimPhase = 0;
+      player.grounded = false;
+      player.vy = 0;
+      if (!S.swimHintShown) {
+        S.swimHintShown = true;
+        toast('Swim', 'WASD swim · Space rise · C dive · Mouse look', 5200);
+      }
+    }
+    if (S.swimming) {
+      // Retour en marche dès qu'on atteint le bord / le petit fond.
+      if (!waterInfo.inWater || waterInfo.depth <= 1.12) {
+        S.swimming = false;
+        player.pos.y = world.groundHeightAt(player.pos.x, player.pos.z);
+        player.vy = 0;
+        player.grounded = true;
+      } else {
+        const ascend = keys.has('Space') || touchJump;
+        const descend = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('KeyX');
+        const swimSpeed = player.sprinting ? 5.2 : 3.6;
+        if (moving) {
+          const dirX = moveX / (mag || 1), dirZ = moveZ / (mag || 1);
+          player.heading = lerpAngle(player.heading, Math.atan2(dirX, -dirZ), Math.min(1, dt * 8));
+          player.pos.x += dirX * swimSpeed * Math.min(1, mag) * dt;
+          player.pos.z += dirZ * swimSpeed * Math.min(1, mag) * dt;
+        }
+        let dy = 0;
+        if (ascend) dy += 2.8;
+        if (descend) dy -= 2.8;
+        if (moving && !ascend && !descend) {
+          // Plonger en regardant vers le bas / remonter en regardant vers le haut.
+          dy += -Math.sin(cameraPitch) * 2.6 * Math.min(1, mag);
+        }
+        player.pos.y += dy * dt;
+        world.clampToWater(player.pos, 0.5);
+
+        const wi = world.waterInfoAt(player.pos.x, player.pos.z);
+        if (wi.inWater) {
+          const maxY = WLEVEL - 0.18; // nager en surface (corps à fleur d'eau)
+          if (player.pos.y > maxY) player.pos.y = maxY;
+          const minY = wi.floorY + 0.62;
+          if (player.pos.y < minY) player.pos.y = minY;
+        }
+
+        S.swimPhase += dt * (moving ? (player.sprinting ? 9.5 : 7.2) : 3.0);
+        player.heading = wrapAngle(player.heading);
+        player.human.root.position.copy(player.pos);
+        player.human.root.rotation.y = -player.heading;
+        animateSwimming(player.human, {
+          phase: S.swimPhase,
+          speed: moving ? 1 : 0,
+          ascend, descend,
+          turning: mx * 0.8,
+          pitch: cameraPitch,
+          dt,
+        });
+        player.grounded = false;
+        player.vy = 0;
+        S.shootTimer = Math.max(0, S.shootTimer - dt);
+        S.recoil *= Math.max(0, 1 - dt * 12);
+        return;
+      }
+    }
+
     const speed = player.sprinting ? 7.0 : 4.2;
     if (moving) {
       player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 12));
@@ -1355,6 +1431,7 @@ function boot() {
     if (pi >= 0) parked.splice(pi, 1);
     v.isPlayer = true; v.parked = false;
     currentVehicle = v;
+    S.swimming = false;
     player.inVehicle = true; player.human.root.visible = false;
     player.pos.copy(v.pos); player.heading = v.heading;
     cameraYaw = v.heading; cameraPitch = 0.25; vehicleCamHold = 0;
@@ -1659,17 +1736,21 @@ function boot() {
       cameraPitch += (0.25 - cameraPitch) * Math.min(1, dt * 1.6);
     }
     const inV = !!currentVehicle;
-    cameraPitch = clamp(cameraPitch, -0.32, 0.82);
+    const swimming = S.swimming && !inV;
+    cameraPitch = clamp(cameraPitch, swimming ? -1.15 : -0.32, swimming ? 1.15 : 0.82);
     const cp = Math.cos(cameraPitch), sp = Math.sin(cameraPitch);
     const vx = Math.sin(cameraYaw) * cp, vy = -sp, vz = -Math.cos(cameraYaw) * cp;
     const rx = Math.cos(cameraYaw), rz = Math.sin(cameraYaw);
     if (inV) {
       _camTarget.copy(currentVehicle.pos); _camTarget.y += 1.35;
+    } else if (swimming) {
+      _camTarget.copy(player.pos); _camTarget.y += 0.3;
+      _camTarget.x += rx * 0.5; _camTarget.z += rz * 0.5;
     } else {
       _camTarget.copy(player.pos); _camTarget.y += 1.55;
       _camTarget.x += rx * 0.72; _camTarget.z += rz * 0.72;
     }
-    const dist = inV ? 8.6 : 4.7;
+    const dist = inV ? 8.6 : swimming ? 4.1 : 4.7;
     let d = dist;
     for (let k = 0.2; k <= 1.0001; k += 0.1) {
       const px = _camTarget.x - vx * dist * k, pz = _camTarget.z - vz * dist * k;
@@ -1678,8 +1759,11 @@ function boot() {
     const px = _camTarget.x - vx * d;
     let py = _camTarget.y - vy * d;
     const pz = _camTarget.z - vz * d;
-    const gy = world.groundHeightAt(px, pz);
-    if (py < gy + 0.45) py = gy + 0.45;
+    const gy = swimming ? world.seabedHeightAt(px, pz) : world.groundHeightAt(px, pz);
+    const floorPad = swimming ? 0.35 : 0.45;
+    if (py < gy + floorPad) py = gy + floorPad;
+    // Garder la caméra sous l'eau quand le nageur est profond.
+    if (swimming && player.pos.y < WLEVEL - 0.65 && py > WLEVEL - 0.15) py = WLEVEL - 0.15;
     S.shake *= Math.max(0, 1 - dt * 7);
     if (S.shake < 0.001) S.shake = 0;
     const sh = S.shake;
@@ -2354,7 +2438,7 @@ function boot() {
     lookLastX = e.clientX; lookLastY = e.clientY;
     lookMoved += Math.abs(dx) + Math.abs(dy);
     cameraYaw += dx * 0.0042;
-    cameraPitch = clamp(cameraPitch + dy * 0.0032, -0.32, 0.82);
+    cameraPitch = clamp(cameraPitch + dy * 0.0032, S.swimming ? -1.15 : -0.32, S.swimming ? 1.15 : 0.82);
     if (currentVehicle) vehicleCamHold = 1.4;
   });
   function endLook(e) {
@@ -2419,6 +2503,13 @@ function boot() {
       }
       updateTransients(dt);
       world.update(dt, time, camera, S.started ? player.pos : null);
+      const camUnder = S.started && !S.overlayOpen && camera.position.y < world.WATER_LEVEL - 0.03;
+      world.setUnderwater(camUnder);
+      if (S.underwater !== camUnder) {
+        S.underwater = camUnder;
+        document.body.classList.toggle('underwater', camUnder);
+      }
+      ocean.update(dt, time, S.started && !S.overlayOpen ? player.pos : camera.position, camUnder);
       audio.updateEngine(
         !!currentVehicle && S.started && !S.dead && !S.overlayOpen && !S.paused,
         currentVehicle ? Math.abs(currentVehicle.speed) / currentVehicle.spec.maxSpeed : 0,
@@ -2434,7 +2525,7 @@ function boot() {
 
   // Debug / automation hooks (harmless in production)
   window.__LC = {
-    S, player, world, missions, mission, camera,
+    S, player, world, ocean, missions, mission, camera, scene, THREE,
     get currentVehicle() { return currentVehicle; },
     get taxi() { return taxi; },
     get enemies() { return enemies; },

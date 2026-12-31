@@ -410,6 +410,48 @@ export function createWorld(scene, renderer) {
   water.frustumCulled = false;
   scene.add(water);
 
+  // Underside of the sea surface, seen when the camera is submerged.
+  // Facing down so it is invisible from above; animated ripples/caustics.
+  const waterUnderMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    side: THREE.FrontSide,
+    fog: false,
+    depthWrite: false,
+    toneMapped: false,
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime;
+      varying vec3 vWorld;
+      void main() {
+        vec2 p = vWorld.xz * 0.16;
+        float w1 = sin(p.x * 1.9 + uTime * 1.15) * sin(p.y * 1.6 - uTime * 0.85);
+        float w2 = sin((p.x + p.y) * 3.2 + uTime * 1.4);
+        float w3 = sin((p.x - p.y) * 5.4 - uTime * 1.9);
+        float ripple = w1 * 0.55 + w2 * 0.28 + w3 * 0.17;
+        float caust = smoothstep(0.18, 0.85, ripple * 0.5 + 0.5);
+        vec3 deep = vec3(0.035, 0.24, 0.33);
+        vec3 bright = vec3(0.48, 0.82, 0.86);
+        vec3 col = mix(deep, bright, caust * 0.78);
+        // soft refracted sun glare
+        float glow = max(0.0, 1.0 - length(p * 0.07 - vec2(-0.35, -0.55)) * 0.9);
+        col += vec3(0.80, 0.95, 0.92) * pow(glow, 3.0) * 0.35;
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const waterUnder = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800, 1, 1), waterUnderMat);
+  waterUnder.rotation.x = Math.PI / 2;
+  waterUnder.position.set(0, -0.405, -240);
+  waterUnder.renderOrder = 4;
+  waterUnder.frustumCulled = false;
+  waterUnder.visible = false;
+  scene.add(waterUnder);
+
   // -------------------------------------------------------------------------
   // Lights
   // -------------------------------------------------------------------------
@@ -647,6 +689,12 @@ export function createWorld(scene, renderer) {
     const body = new THREE.Mesh(geo, mat);
     body.castShadow = true; body.receiveShadow = true;
     g.add(body);
+    // Underwater footing: carries the pier down into the sea bed so it does
+    // not look like it floats when seen from below while diving.
+    const footing = new THREE.Mesh(new THREE.BoxGeometry(17.2, 17, 6.4), mat);
+    footing.position.set(0, -8.6, 0);
+    footing.receiveShadow = true;
+    g.add(footing);
     // buttresses
     for (const sx of [-1, 1]) {
       const b1 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 52, 6.0), mat);
@@ -1834,11 +1882,25 @@ export function createWorld(scene, renderer) {
 
   // Surface du plan d'eau (niveau de la mer).
   const WATER_LEVEL = -0.42;
-  // Fond marin : un peu sous la surface pour que le joueur ait de l'eau
-  // jusqu'aux genoux au lieu de marcher sur la surface.
-  const WATER_FLOOR = -0.99;
-  // Au-delà de cette Z, on est hors de la plage / sur le pont : c'est l'eau.
-  const WATER_EDGE_Z = -55.5;
+  // Au-delà de cette Z (bord de la dalle de la ville), c'est l'eau.
+  const WATER_EDGE_Z = -58.0;
+  // Limites de la mer explorable à la nage (entre la ville et Northwood).
+  const WATER_BOUNDS = { minX: -150, maxX: 190, minZ: -262, maxZ: -50 };
+  const WATER_FLOOR_SHALLOW = -0.99;
+  const WATER_FLOOR_DEEP = -13.2;
+
+  // Profondeur du fond marin : plage douce -> petit plateau -> bassin profond.
+  function seabedHeight(x, z) {
+    const shoreT = smoothstep(-58, -62, z);
+    const shallow = WATER_LEVEL - 0.57 * shoreT; // -0.42 -> -0.99
+    const deep = smoothstep(-62, -116, z);
+    if (deep <= 0) return shallow;
+    const dunes =
+      Math.sin(x * 0.055 + z * 0.032) * 0.62 +
+      Math.sin(x * 0.024 - z * 0.05 + 1.7) * 0.92 +
+      Math.sin(x * 0.11 + z * 0.08) * 0.22;
+    return shallow + deep * (WATER_FLOOR_DEEP + dunes * 0.85);
+  }
 
   function groundHeightAt(x, z) {
     if (z < -46) {
@@ -1848,14 +1910,70 @@ export function createWorld(scene, renderer) {
         return nb.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
       }
       if (z < WORLD.FAR.maxZ) return WORLD.FAR.y;
-      if (z < WATER_EDGE_Z) {
-        // plage qui descend doucement dans l'eau puis fond plat
-        const t = Math.min(1, (WATER_EDGE_Z - z) / 4);
-        return 0.04 + (WATER_FLOOR - 0.04) * t;
-      }
+      if (z < WATER_EDGE_Z) return seabedHeight(x, z);
     }
     if (x >= WORLD.PROM_X0 - 0.3 && x <= WORLD.PROM_X1 + 0.3 && z >= WORLD.PROM_Z0 - 0.3 && z <= WORLD.PROM_Z1 + 0.3) return 0.12;
     return 0.04;
+  }
+
+  // Ignore le tablier du pont : utilisé pour la caméra sous l'eau / la nage.
+  function seabedHeightAt(x, z) {
+    if (z >= WATER_EDGE_Z) return groundHeightAt(x, z);
+    if (z < WORLD.FAR.maxZ) return WORLD.FAR.y;
+    return seabedHeight(x, z);
+  }
+
+  // Informations sur l'eau à une position donnée (nage / profondeur).
+  function waterInfoAt(x, z) {
+    const F = WORLD.FAR;
+    if (z >= WATER_EDGE_Z || z <= F.maxZ ||
+        x < WATER_BOUNDS.minX || x > WATER_BOUNDS.maxX || z < WATER_BOUNDS.minZ) {
+      return { inWater: false, floorY: groundHeightAt(x, z), depth: 0, surfaceY: WATER_LEVEL };
+    }
+    const floorY = seabedHeight(x, z);
+    return { inWater: true, floorY, depth: Math.max(0, WATER_LEVEL - floorY), surfaceY: WATER_LEVEL };
+  }
+
+  function clampToWater(pos, radius = 0.4) {
+    const b = WATER_BOUNDS;
+    let hit = false;
+    if (pos.x < b.minX + radius) { pos.x = b.minX + radius; hit = true; }
+    if (pos.x > b.maxX - radius) { pos.x = b.maxX - radius; hit = true; }
+    if (pos.z < b.minZ + radius) { pos.z = b.minZ + radius; hit = true; }
+    if (pos.z > -55) { pos.z = -55; hit = true; }
+    return hit;
+  }
+
+  // --- État sous-marin (lumière, brouillard, surface vue du dessous) ---
+  let underwater = false;
+  function setUnderwater(on) {
+    if (on === underwater) return;
+    underwater = on;
+    water.visible = !on;
+    waterUnder.visible = on;
+    sky.visible = !on;
+    // Fond lointain assorti au brouillard sous-marin (évite une bande de ciel
+    // clair au-dessus du fond marin lorsqu'on regarde vers l'horizon).
+    renderer.setClearColor(on ? 0x0f5a70 : 0xe6d7bb, 1);
+    if (on) {
+      scene.fog.color.setHex(0x0f5a70);
+      scene.fog.near = 1.2;
+      scene.fog.far = 68;
+      hemi.intensity = 0.6;
+      hemi.color.setHex(0x8ed6e2);
+      hemi.groundColor.setHex(0x0b2a34);
+      sun.intensity = 1.25;
+      fillLight.intensity = 0.22;
+    } else {
+      scene.fog.color.setHex(0xcdd4cf);
+      scene.fog.near = 130;
+      scene.fog.far = 560;
+      hemi.intensity = 0.95;
+      hemi.color.setHex(0xcfe0f2);
+      hemi.groundColor.setHex(0x6d5a45);
+      sun.intensity = 2.7;
+      fillLight.intensity = 0.38;
+    }
   }
 
   function onBridge(x, z) {
@@ -1999,6 +2117,7 @@ export function createWorld(scene, renderer) {
   function update(dt, time, camera, focusPos) {
     skyMat.uniforms.uTime.value = time;
     waterMat.uniforms.uTime.value = time;
+    waterUnderMat.uniforms.uTime.value = time;
     if (camera) sky.position.copy(camera.position);
     if (focusPos) {
       const fx = Math.round(focusPos.x / 4) * 4, fz = Math.round(focusPos.z / 4) * 4;
@@ -2020,5 +2139,7 @@ export function createWorld(scene, renderer) {
     colliders, roadSamples, bridgeSamples, trafficSamples, sampleTrafficAt, groundHeightAt, nearestBridge, onBridge,
     constrainToWalkable, resolveColliders, isBlocked, update, sun, sunOffset, checkerTex, stoneMat, stonePlainMat, ironMat,
     makeSignTexture, makeTransparentTextTexture, darkSteelMat, water,
+    WATER_LEVEL, WATER_BOUNDS, seabedHeightAt, waterInfoAt, clampToWater, setUnderwater,
+    get underwater() { return underwater; },
   };
 }
