@@ -623,6 +623,10 @@ export function animateHumanoid(h, state) {
   armL.rotation.y = aim * -0.28;
   armR.rotation.y = aim * 0.08;
 
+  // Relax elbows back to straight for normal walk / run / aim poses.
+  if (h.parts.elbowL) h.parts.elbowL.rotation.x += (0 - h.parts.elbowL.rotation.x) * Math.min(1, dt * 12);
+  if (h.parts.elbowR) h.parts.elbowR.rotation.x += (0 - h.parts.elbowR.rotation.x) * Math.min(1, dt * 12);
+
   // torso bob / lean
   rig.position.y = moving && grounded ? Math.abs(cos) * (running ? 0.045 : 0.022) : Math.sin((state.time || 0) * 1.8 + h.phase) * 0.004;
   rig.rotation.x = (running ? -0.11 : -0.035) * h.walkBlend - aim * 0.02;
@@ -695,6 +699,8 @@ export function animateSeated(h, state = {}) {
   const jolt = clamp(state.jolt || 0, 0, 1);
 
   // Relax any walking / swimming pose left over from before entering.
+  if (h.parts.elbowL) h.parts.elbowL.rotation.x += (0 - h.parts.elbowL.rotation.x) * k;
+  if (h.parts.elbowR) h.parts.elbowR.rotation.x += (0 - h.parts.elbowR.rotation.x) * k;
   rig.position.x += (0 - rig.position.x) * k;
   rig.position.y += (0 - rig.position.y) * k;
   rig.position.z += (0 - rig.position.z) * k;

@@ -394,12 +394,28 @@ function boot() {
     return taxi;
   }
 
+  function spawnTrafficDriver(v) {
+    const human = createPed({ variant: Math.floor(Math.random() * 6) });
+    // Drivers sit inside the car, so skip their shadow-map pass for speed.
+    human.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+    const d = v.driver || { x: -v.spec.width * 0.19, y: -0.5, z: -0.14 };
+    v.tilt.add(human.root);
+    human.root.position.set(d.x, d.y, d.z);
+    human.root.rotation.set(0, 0, 0);
+    human.root.visible = true;
+    human.dead = false;
+    animateSeated(human, { dt: 0.05, time, steer: 0, speed: 7, jolt: 0 });
+    v.driverHuman = human;
+    return human;
+  }
+
   function spawnTraffic(t, dir, type) {
     const v = createVehicle(scene, world, type, { x: 0, z: 0, heading: 0 });
     v.root.userData.entity = v;
     v._destroyed = false;
     v.ai = { t, dir, lane: dir > 0 ? 2.2 : -2.2, baseSpeed: 7.4 + Math.random() * 3.2, speed: 7 };
     spawnTrafficVehicle(v, t, dir, v.ai.lane, world);
+    spawnTrafficDriver(v);
     traffic.push(v);
     return v;
   }
@@ -1396,6 +1412,55 @@ function boot() {
     }
   }
 
+  // Reach through the open door, grab the driver, haul them out and shove them
+  // aside before climbing in.
+  function applyPlayerVehicleTheftPose(dt, tr, u) {
+    const h = player.human;
+    const armL = h.parts.armL, armR = h.parts.armR, elbowL = h.parts.elbowL, elbowR = h.parts.elbowR;
+    const torso = h.parts.torsoGroup, head = h.parts.headGroup, rig = h.rig;
+    const w = clamp((tr.t - (tr.approach ?? 0.5)) / 0.12, 0, 1);
+    let armX, elbowX, armZ, lean, torsY, headX;
+    if (u < 0.28) {
+      const q = clamp(u / 0.28, 0, 1);
+      armX = lerp(1.25, 1.78, q);
+      elbowX = lerp(0.12, 0.24, q);
+      armZ = lerp(0.16, 0.22, q);
+      lean = lerp(-0.04, -0.16, q);
+      torsY = lerp(0, 0.22 * (tr.sideSgn || 1), q);
+      headX = -0.14;
+    } else if (u < 0.78) {
+      const q = clamp((u - 0.28) / 0.5, 0, 1);
+      const e = 1 - Math.pow(1 - q, 2);
+      armX = lerp(1.78, 0.92, e);
+      elbowX = lerp(0.24, 0.95, e);
+      armZ = lerp(0.22, 0.34, e);
+      lean = lerp(-0.16, 0.12, e);
+      torsY = lerp(0.22 * (tr.sideSgn || 1), -0.16 * (tr.sideSgn || 1), e);
+      headX = lerp(-0.14, 0.02, e);
+    } else {
+      const q = clamp((u - 0.78) / 0.22, 0, 1);
+      armX = lerp(0.92, 1.42, q);
+      elbowX = lerp(0.95, 0.16, q);
+      armZ = lerp(0.34, 0.12, q);
+      lean = lerp(0.12, -0.06, q);
+      torsY = lerp(-0.16 * (tr.sideSgn || 1), 0, q);
+      headX = -0.06;
+    }
+    armL.rotation.x = lerp(armL.rotation.x, armX, w);
+    armR.rotation.x = lerp(armR.rotation.x, armX * 0.96, w);
+    armL.rotation.z = lerp(armL.rotation.z, armZ, w);
+    armR.rotation.z = lerp(armR.rotation.z, -armZ, w);
+    armL.rotation.y = lerp(armL.rotation.y, -0.22, w);
+    armR.rotation.y = lerp(armR.rotation.y, 0.22, w);
+    if (elbowL) elbowL.rotation.x = elbowX * w;
+    if (elbowR) elbowR.rotation.x = elbowX * w;
+    torso.rotation.y = lerp(torso.rotation.y, torsY, w);
+    head.rotation.x = lerp(head.rotation.x, headX, w);
+    head.rotation.y = lerp(head.rotation.y, 0, w);
+    rig.rotation.x = lerp(rig.rotation.x, lean, w);
+    rig.rotation.z = lerp(rig.rotation.z, 0, w);
+  }
+
   // Smoothly raise the left arm with the phone when the phone is open, tilt
   // the head toward the screen, and put it away when the phone closes.
   function applyPlayerPhonePose(dt) {
@@ -2132,7 +2197,7 @@ function boot() {
   function updatePeds(dt) {
     updateHotdogCart(dt);
     updateRodPickups(dt);
-    for (const p of peds) {
+    for (const p of peds.slice()) {
       if (p.kind === 'angler') {
         updateAngler(p, dt);
         continue;
@@ -2145,6 +2210,39 @@ function boot() {
           continue;
         }
         updateCook(p, dt);
+        continue;
+      }
+      if (p.kind === 'driver') {
+        if (p.dead) {
+          animateHumanoid(p.human, { speed: 0, dt, time });
+          p.deadTime += dt;
+          if (p.deadTime > 12) {
+            const idx = peds.indexOf(p); if (idx >= 0) peds.splice(idx, 1);
+            scene.remove(p.human.root);
+          }
+          continue;
+        }
+        p.life = (p.life || 0) + dt;
+        p.fleeTimer = Math.max(0, (p.fleeTimer || 0) - dt);
+        let speed = 0, running = false;
+        if (p.fleeTimer > 0) {
+          let dx = p.pos.x - player.pos.x, dz = p.pos.z - player.pos.z;
+          const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          p.pos.x += dx * 4.6 * dt;
+          p.pos.z += dz * 4.6 * dt;
+          p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 9));
+          speed = 4.6; running = true;
+        }
+        world.constrainToWalkable(p.pos, 0.35);
+        world.resolveColliders(p.pos, 0.35);
+        p.pos.y = world.groundHeightAt(p.pos.x, p.pos.z);
+        p.human.root.position.copy(p.pos);
+        p.human.root.rotation.y = -p.heading;
+        animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
+        if (p.life > 26) {
+          const idx = peds.indexOf(p); if (idx >= 0) peds.splice(idx, 1);
+          scene.remove(p.human.root);
+        }
         continue;
       }
       if (p.dead) {
@@ -2493,6 +2591,7 @@ function boot() {
     if (S.dead) return;
     if (S.phoneOpen) closePhone();
     if (vehicleTransition) {
+      if (vehicleTransition.occupied) releaseTransitionDriver(vehicleTransition);
       setVehicleDoor(vehicleTransition.v, vehicleTransition.side, false);
       vehicleTransition = null;
     }
@@ -2947,6 +3046,8 @@ function boot() {
     h.root.rotation.set(0, 0, 0);
     h.root.visible = true;
     if (h.gun) h.gun.visible = false;
+    if (h.parts.elbowL) h.parts.elbowL.rotation.set(0, 0, 0);
+    if (h.parts.elbowR) h.parts.elbowR.rotation.set(0, 0, 0);
     h.dead = false;
   }
 
@@ -2960,6 +3061,8 @@ function boot() {
     h.parts.headGroup.rotation.set(0, 0, 0);
     h.parts.armL.rotation.set(0, 0, 0);
     h.parts.armR.rotation.set(0, 0, 0);
+    if (h.parts.elbowL) h.parts.elbowL.rotation.set(0, 0, 0);
+    if (h.parts.elbowR) h.parts.elbowR.rotation.set(0, 0, 0);
     h.parts.legL.rotation.set(0, 0, 0);
     h.parts.legR.rotation.set(0, 0, 0);
     h.root.rotation.set(0, 0, 0);
@@ -2969,16 +3072,33 @@ function boot() {
     if (vehicleTransition) {
       const tr = vehicleTransition;
       if (tr.type === 'enter' && !tr.swapped && tr.from && tr.to) {
-        const u = clamp(tr.t / 0.28, 0, 1);
-        const e = u * u * (3 - 2 * u);
-        const px = lerp(tr.from.x, tr.to.x, e), pz = lerp(tr.from.z, tr.to.z, e);
-        player.pos.set(px, world.groundHeightAt(px, pz), pz);
-        player.heading = lerpAngle(tr.fromHeading, tr.toHeading, Math.min(1, u * 1.4));
-        player.human.root.position.copy(player.pos);
-        player.human.root.rotation.y = -player.heading;
-        animateHumanoid(player.human, {
-          speed: 4.2, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: S.recoil,
-        });
+        const approach = tr.approach ?? 0.28;
+        if (tr.t < approach) {
+          const u = clamp(tr.t / approach, 0, 1);
+          const e = u * u * (3 - 2 * u);
+          const px = lerp(tr.from.x, tr.to.x, e), pz = lerp(tr.from.z, tr.to.z, e);
+          player.pos.set(px, world.groundHeightAt(px, pz), pz);
+          player.heading = lerpAngle(tr.fromHeading, tr.toHeading, Math.min(1, u * 1.4));
+          player.human.root.position.copy(player.pos);
+          player.human.root.rotation.y = -player.heading;
+          animateHumanoid(player.human, {
+            speed: 4.2, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: S.recoil,
+          });
+        } else if (tr.occupied) {
+          const u = clamp((tr.t - approach) / (tr.swapT - approach), 0, 1);
+          const pull = Math.sin(clamp((u - 0.22) / 0.55, 0, 1) * Math.PI);
+          const px = tr.to.x + tr.outward.x * 0.14 * pull;
+          const pz = tr.to.z + tr.outward.z * 0.14 * pull;
+          player.pos.set(px, world.groundHeightAt(px, pz), pz);
+          player.heading = tr.toHeading;
+          player.human.root.position.copy(player.pos);
+          player.human.root.rotation.y = -player.heading;
+          if (player.human.gun) player.human.gun.visible = false;
+          animateHumanoid(player.human, {
+            speed: 0, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: 0,
+          });
+          applyPlayerVehicleTheftPose(dt, tr, u);
+        }
       } else if (tr.type === 'exit' && tr.swapped) {
         const u = clamp((tr.t - 0.28) / 0.44, 0, 1);
         const e = u * u * (3 - 2 * u);
@@ -3270,8 +3390,12 @@ function boot() {
     S.snatchMove = 0;
     const h = v.heading;
     const rx = Math.cos(h), rz = Math.sin(h);
+    const fx = Math.sin(h), fz = -Math.cos(h);
     const lat = (player.pos.x - v.pos.x) * rx + (player.pos.z - v.pos.z) * rz;
     const side = Math.abs(lat) < 0.35 ? 'left' : (lat >= 0 ? 'right' : 'left');
+    const sideSgn = side === 'left' ? -1 : 1;
+    const driver = (v.driverHuman && !v.driverHuman.dead) ? v.driverHuman : null;
+    const occupied = !!driver;
     let wasCop = false;
     if (v.ai) {
       const i = traffic.indexOf(v);
@@ -3286,19 +3410,46 @@ function boot() {
     v.lastDoorSide = side;
     setVehicleDoor(v, side, true);
     audio.doorOpen();
-    const sideSgn = side === 'left' ? -1 : 1;
     const toX = v.pos.x + rx * sideSgn * (v.spec.width / 2 + 0.7);
     const toZ = v.pos.z + rz * sideSgn * (v.spec.width / 2 + 0.7);
+    let ejectX = v.pos.x + rx * sideSgn * (v.spec.width / 2 + 1.15);
+    let ejectZ = v.pos.z + rz * sideSgn * (v.spec.width / 2 + 1.15);
+    if (occupied) {
+      const latSide = v.spec.width / 2 + 1.2;
+      // Pull the driver out and shove them toward the rear of the car so they
+      // don't clip through the player standing at the open door.
+      const cands = [
+        { x: v.pos.x + rx * sideSgn * latSide - fx * 1.25, z: v.pos.z + rz * sideSgn * latSide - fz * 1.25 },
+        { x: v.pos.x + rx * sideSgn * latSide + fx * 1.25, z: v.pos.z + rz * sideSgn * latSide + fz * 1.25 },
+        { x: v.pos.x + rx * sideSgn * (latSide + 0.55) - fx * 1.6, z: v.pos.z + rz * sideSgn * (latSide + 0.55) - fz * 1.6 },
+        { x: v.pos.x + rx * sideSgn * (latSide + 0.55) + fx * 1.6, z: v.pos.z + rz * sideSgn * (latSide + 0.55) + fz * 1.6 },
+        { x: v.pos.x + rx * sideSgn * (latSide + 0.6), z: v.pos.z + rz * sideSgn * (latSide + 0.6) },
+      ];
+      for (const c of cands) {
+        if (exitSpotValid(c.x, c.z)) { ejectX = c.x; ejectZ = c.z; break; }
+      }
+    }
+    const ejectHeading = Math.atan2(rx * sideSgn, -(rz * sideSgn));
     vehicleTransition = {
-      type: 'enter', v, side, t: 0, swapped: false, closed: false, wasCop,
+      type: 'enter', v, side, sideSgn, t: 0, swapped: false, closed: false, wasCop,
+      occupied, driver, driverDetached: false, driverReleased: false,
       from: { x: player.pos.x, z: player.pos.z }, to: { x: toX, z: toZ },
+      outward: { x: rx * sideSgn, z: rz * sideSgn },
       fromHeading: player.heading,
       toHeading: Math.atan2(v.pos.x - toX, -(v.pos.z - toZ)),
+      eject: { x: ejectX, z: ejectZ },
+      driverEject: { x: ejectX, y: world.groundHeightAt(ejectX, ejectZ), z: ejectZ },
+      ejectHeading,
+      approach: occupied ? 0.5 : 0.28,
+      swapT: occupied ? 1.3 : 0.28,
+      closeT: occupied ? 1.7 : 0.52,
+      endT: occupied ? 2.05 : 0.96,
     };
   }
 
   function finishEnterSwap(tr) {
     const v = tr.v;
+    v.driverHuman = null;
     const pi = parked.indexOf(v);
     if (pi >= 0) parked.splice(pi, 1);
     v.isPlayer = true; v.parked = false;
@@ -3364,26 +3515,131 @@ function boot() {
     audio.updateEngine(false, 0, 0);
   }
 
+  function posePulledDriver(h, u, dt) {
+    animateHumanoid(h, { speed: 0, running: false, aiming: false, grounded: true, dt, time });
+    const p = h.parts;
+    const seated = 1 - clamp((u - 0.52) / 0.43, 0, 1);
+    const w = seated * seated * (3 - 2 * seated);
+    const flail = Math.sin(time * 24) * 0.16;
+    p.armL.rotation.x = lerp(p.armL.rotation.x, 1.05 + flail, w);
+    p.armR.rotation.x = lerp(p.armR.rotation.x, 1.25 - flail, w);
+    p.armL.rotation.z = lerp(p.armL.rotation.z, 0.34, w);
+    p.armR.rotation.z = lerp(p.armR.rotation.z, -0.34, w);
+    p.legL.rotation.x = lerp(p.legL.rotation.x, 1.24, w);
+    p.legR.rotation.x = lerp(p.legR.rotation.x, 1.12, w);
+    p.legL.rotation.z = lerp(p.legL.rotation.z, 0.04, w);
+    p.legR.rotation.z = lerp(p.legR.rotation.z, -0.04, w);
+    p.torsoGroup.rotation.x = lerp(p.torsoGroup.rotation.x, -0.12, w);
+    p.headGroup.rotation.x = lerp(p.headGroup.rotation.x, 0.12, w);
+    h.rig.rotation.x = lerp(h.rig.rotation.x, -0.06 + Math.sin(time * 9) * 0.03, w);
+  }
+
+  function releaseTransitionDriver(tr) {
+    if (!tr || !tr.driver || tr.driverReleased) return;
+    const h = tr.driver, v = tr.v;
+    const spot = tr.driverEject;
+    if (h.root.parent === v.tilt) {
+      scene.add(h.root);
+      h.root.position.set(spot.x, spot.y, spot.z);
+      h.root.rotation.set(0, -tr.ejectHeading, 0);
+    } else {
+      const gy = world.groundHeightAt(h.root.position.x, h.root.position.z);
+      h.root.position.y = gy;
+    }
+    h.rig.rotation.set(0, 0, 0);
+    h.rig.position.set(0, 0, 0);
+    h.dead = false; h.deadTime = 0;
+    const px = h.root.position.x, pz = h.root.position.z;
+    const p = {
+      kind: 'driver', human: h,
+      pos: new THREE.Vector3(px, world.groundHeightAt(px, pz), pz),
+      heading: Math.atan2(player.pos.x - px, -(player.pos.z - pz)),
+      speed: 4.5, wait: 0, panic: 8, health: 55, dead: false, deadTime: 0,
+      route: null, fleeTimer: 6.5, life: 0,
+    };
+    // Run away from the player/car rather than towards them.
+    if (!Number.isFinite(p.heading)) p.heading = tr.ejectHeading;
+    h.hitMesh.userData.entity = p;
+    h.root.position.copy(p.pos);
+    h.root.rotation.set(0, -p.heading, 0);
+    peds.push(p);
+    tr.driverReleased = true;
+    v.driverHuman = null;
+    S.shake = Math.max(S.shake, 0.14);
+    toast('Conducteur', 'Conducteur sorti de la voiture !', 2000);
+  }
+
+  function updateOccupiedEnter(tr, dt) {
+    const v = tr.v, h = tr.driver;
+    if (!h || tr.driverReleased) return;
+    if (tr.t < tr.approach) {
+      // Driver panics at the wheel while the player opens the door.
+      if (h.root.parent === v.tilt) {
+        animateSeated(h, { dt, time, steer: Math.sin(time * 24) * 0.35, speed: 0, jolt: 0.2 });
+      }
+      return;
+    }
+    if (!tr.driverDetached) {
+      // Detach the driver from the car and prepare a path out through the
+      // open door to the pavement beside the vehicle.
+      h.root.updateWorldMatrix(true, false);
+      const p0 = h.root.getWorldPosition(new THREE.Vector3());
+      const hd = v.heading;
+      const fx = Math.sin(hd), fz = -Math.cos(hd), rx = Math.cos(hd), rz = Math.sin(hd);
+      const lat = tr.sideSgn * (v.spec.width / 2 + 0.38);
+      const lz = (v.driver && v.driver.z !== undefined) ? v.driver.z : -0.14;
+      // Control point just outside the door frame, lifted so the driver clears
+      // the sill instead of sliding through the bodywork, and biased rearward.
+      tr.driverStartHeading = hd;
+      tr.driverStart = { x: p0.x, y: p0.y, z: p0.z };
+      tr.driverMid = {
+        x: v.pos.x + rx * lat - fx * (lz + 0.32),
+        y: tr.driverEject.y + 0.72,
+        z: v.pos.z + rz * lat - fz * (lz + 0.32),
+      };
+      scene.add(h.root);
+      h.root.position.copy(p0);
+      h.root.rotation.set(0, -hd, 0);
+      tr.driverDetached = true;
+    }
+    const u = clamp((tr.t - tr.approach) / (tr.swapT - tr.approach), 0, 1);
+    const e = u * u * (3 - 2 * u);
+    const inv = 1 - e;
+    const a = tr.driverStart, b = tr.driverMid, c = tr.driverEject;
+    const x = inv * inv * a.x + 2 * inv * e * b.x + e * e * c.x;
+    const y = inv * inv * a.y + 2 * inv * e * b.y + e * e * c.y;
+    const z = inv * inv * a.z + 2 * inv * e * b.z + e * e * c.z;
+    h.root.position.set(x, y, z);
+    const hd = lerpAngle(tr.driverStartHeading, tr.ejectHeading, e);
+    h.root.rotation.set(0, -hd, 0);
+    posePulledDriver(h, u, dt);
+    if (u >= 0.999) releaseTransitionDriver(tr);
+  }
+
   function updateVehicleTransition(dt) {
     if (!vehicleTransition) return;
     const tr = vehicleTransition;
     tr.t += dt;
+    const swapT = tr.swapT ?? 0.28;
+    const closeT = tr.closeT ?? 0.52;
+    const endT = tr.endT ?? 0.96;
     if (tr.type === 'enter') {
-      if (!tr.swapped && tr.t >= 0.28) { tr.swapped = true; finishEnterSwap(tr); }
+      if (tr.occupied) updateOccupiedEnter(tr, dt);
+      if (!tr.swapped && tr.t >= swapT) { tr.swapped = true; finishEnterSwap(tr); }
     } else {
       if (!tr.swapped) {
         tr.v.vel.x *= Math.max(0, 1 - dt * 9);
         tr.v.vel.z *= Math.max(0, 1 - dt * 9);
         tr.v.speed = Math.sign(tr.v.speed || 1) * Math.hypot(tr.v.vel.x, tr.v.vel.z);
-        if (tr.t >= 0.28) { tr.swapped = true; finishExitSwap(tr); }
+        if (tr.t >= swapT) { tr.swapped = true; finishExitSwap(tr); }
       }
     }
-    if (tr.swapped && !tr.closed && tr.t >= 0.52) {
+    if (tr.swapped && !tr.closed && tr.t >= closeT) {
       tr.closed = true;
       setVehicleDoor(tr.v, tr.side, false);
       audio.doorClose();
     }
-    if (tr.t >= 0.96) {
+    if (tr.t >= endT) {
       if (vehicleTransition === tr) vehicleTransition = null;
     }
   }
@@ -3746,6 +4002,12 @@ function boot() {
       if (blocked) target = 0;
       ai.speed += (target - ai.speed) * Math.min(1, dt * 3.2);
       stepTrafficVehicle(v, dt, world);
+      if (v.driverHuman && !v.driverHuman.dead) {
+        animateSeated(v.driverHuman, {
+          dt, time, steer: Math.sin(time * 0.7 + v.pos.x * 0.05) * 0.08,
+          speed: v.speed, jolt: v.impact,
+        });
+      }
       if (!currentVehicle && !S.dead && Math.abs(v.speed) > 3.5) {
         const dx = player.pos.x - v.pos.x, dz = player.pos.z - v.pos.z;
         if (dx * dx + dz * dz < 1.55 * 1.55 && S.trafficHitCooldown <= 0) {
