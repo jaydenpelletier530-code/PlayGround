@@ -527,15 +527,46 @@ export function createOceanLife(scene, world) {
     const z = lerp(-150, -72, Math.random());
     const floor = world.seabedHeightAt(x, z);
     const s = 0.35 + Math.random() * 1.5;
-    dummy.position.set(x, floor + s * 0.28, z);
+    const sx = s * (0.8 + Math.random() * 0.5);
+    const sy = s * (0.55 + Math.random() * 0.5);
+    const sz = s * (0.8 + Math.random() * 0.4);
+    const cy = floor + s * 0.28;
+    dummy.position.set(x, cy, z);
     dummy.rotation.set(Math.random() * 3, Math.random() * 6, Math.random() * 3);
-    dummy.scale.set(s * (0.8 + Math.random() * 0.5), s * (0.55 + Math.random() * 0.5), s * (0.8 + Math.random() * 0.4));
+    dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
-    rockSpots.push({ x, z, floor, s });
+    // Solid cylinder approximation used for swimming collision.
+    rockSpots.push({
+      x, z, floor, top: cy + sy * 0.9,
+      r: Math.max(sx, sz) * 0.82,
+    });
   }
   rocks.instanceMatrix.needsUpdate = true;
   group.add(rocks);
+
+  // Push a swimmer out of any rock they would otherwise pass through. Rocks
+  // only block in their vertical span, so you can still swim over the top.
+  function resolveRockCollision(pos, radius = 0.46) {
+    let hit = false;
+    const feet = pos.y, head = pos.y + 1.75;
+    for (const r of rockSpots) {
+      if (head < r.floor || feet > r.top) continue;
+      const dx = pos.x - r.x, dz = pos.z - r.z;
+      const minD = r.r + radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minD * minD) continue;
+      const d = Math.sqrt(d2);
+      if (d > 1e-4) {
+        pos.x = r.x + (dx / d) * minD;
+        pos.z = r.z + (dz / d) * minD;
+      } else {
+        pos.x = r.x + minD;
+      }
+      hit = true;
+    }
+    return hit;
+  }
 
   // --- Kelp / sea grass (instanced, swayed in update) --------------------
   const kelpGeo = new THREE.PlaneGeometry(0.16, 1, 1, 4);
@@ -852,6 +883,7 @@ export function createOceanLife(scene, world) {
 
   return {
     update, fishes, shark, sharkState, sharkPath, seabed, particles,
+    rockSpots, resolveRockCollision,
     stats: { fishCount: fishes.length, sharkLength: sharkLen.toFixed(1) },
   };
 }

@@ -162,6 +162,34 @@ kbd {
 #car-health-fill { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #d05a3d, #e8b54a 60%, #b9d77d); transition: width 0.18s linear; }
 .car-name { font-weight: 600; font-size: 12.5px; letter-spacing: 0.15em; color: rgba(244, 236, 221, 0.7); text-transform: uppercase; }
 
+#oxygen-hud {
+  position: absolute; left: 50%; top: max(18px, env(safe-area-inset-top)); transform: translateX(-50%);
+  width: 216px; padding: 6px 12px 8px; border-radius: 4px;
+  background: rgba(8, 14, 18, 0.68); border-bottom: 2px solid #7fd8e8;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.oxygen-label {
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-weight: 700; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: #cfeef5;
+}
+#oxygen-time { font-family: var(--display); font-size: 24px; letter-spacing: 0.06em; color: #e9fbff; line-height: 1; }
+.oxygen-bar { height: 6px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: rgba(255, 255, 255, 0.16); }
+#oxygen-fill { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #3fa9c4, #8fe6f5); transition: width 0.12s linear; }
+#oxygen-hud.low { border-bottom-color: var(--gold); }
+#oxygen-hud.low #oxygen-fill { background: linear-gradient(90deg, #d08a32, var(--gold)); }
+#oxygen-hud.danger { border-bottom-color: #ff5a45; animation: oxyPulse 0.7s ease-in-out infinite alternate; }
+#oxygen-hud.danger .oxygen-label, #oxygen-hud.danger #oxygen-time { color: #ff8b78; }
+#oxygen-hud.danger #oxygen-fill { background: linear-gradient(90deg, #a8261a, #ff5a45); }
+@keyframes oxyPulse { from { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); } to { box-shadow: 0 0 22px rgba(255, 70, 45, 0.6); } }
+@media (max-width: 900px) {
+  #oxygen-hud {
+    top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 222px);
+    width: 178px; padding: 4px 10px 6px;
+  }
+  #oxygen-time { font-size: 21px; }
+}
+
 #crosshair {
   position: absolute; left: 50%; top: 50%; width: 28px; height: 28px;
   transform: translate(-50%, -50%); pointer-events: none; opacity: 0.85;

@@ -39,6 +39,11 @@ const BOARDWALK_MEET = { x: -30, z: -40 };
 const TRAFFIC_COUNT = 8;
 const MAG_SIZE = 12;
 const MAX_RESERVE = 120;
+// Underwater breathing: 20 s of air, then 10 s of health drain (30 s total
+// before drowning) unless the player reaches the surface.
+const OXYGEN_MAX = 20;
+const DROWN_DURATION = 10;
+const DROWN_DPS = 100 / DROWN_DURATION;
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -68,6 +73,7 @@ function boot() {
     wantedLabel: $('wanted-label'), stars: Array.from(document.querySelectorAll('#wanted-stars .star')),
     money: $('money'), ammo: $('ammo'),
     vehicleHud: $('vehicle-hud'), speed: $('speed'), carHealthFill: $('car-health-fill'), carName: $('car-name'),
+    oxygenHud: $('oxygen-hud'), oxygenName: $('oxygen-name'), oxygenTime: $('oxygen-time'), oxygenFill: $('oxygen-fill'),
     crosshair: $('crosshair'), hitMarker: $('hit-marker'),
     interactPrompt: $('interact-prompt'), interactText: $('interact-text'),
     interactKey: $('interact-key'), interactExtra: $('interact-extra'),
@@ -141,6 +147,7 @@ function boot() {
     throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
     hotdog: false, hotdogTimer: 0, hotdogPhase: 'none',
     swimming: false, underwater: false, swimPhase: 0, swimHintShown: false,
+    oxygen: OXYGEN_MAX, drowning: false, drownToast: false, drownHitTimer: 0,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -178,6 +185,7 @@ function boot() {
   // -------------------------------------------------------------------------
   const parked = [];
   const traffic = [];
+  const sinkingVehicles = [];
   const copUnits = [];
   const peds = [];
   const enemies = [];
@@ -751,6 +759,7 @@ function boot() {
     }
     const ti = traffic.indexOf(v); if (ti >= 0) traffic.splice(ti, 1);
     const pi = parked.indexOf(v); if (pi >= 0) parked.splice(pi, 1);
+    const si = sinkingVehicles.indexOf(v); if (si >= 0) sinkingVehicles.splice(si, 1);
     scene.remove(v.root);
   }
 
@@ -792,6 +801,7 @@ function boot() {
     }
     S.dead = true; S.deaths++; S.deathTimer = 2.9;
     S.swimming = false;
+    S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
     player.inVehicle = false;
     audio.death(); audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
     if (currentVehicle) {
@@ -820,6 +830,7 @@ function boot() {
     player.health = 100; player.armor = 0; player.ammo = MAG_SIZE; player.reserve = Math.max(player.reserve, 48);
     player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
     S.swimming = false;
+    S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
     player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
     releasePlayerFromVehicle();
     player.human.dead = false; player.human.root.visible = true;
@@ -1324,8 +1335,17 @@ function boot() {
         if (moving) {
           const dirX = moveX / (mag || 1), dirZ = moveZ / (mag || 1);
           player.heading = lerpAngle(player.heading, Math.atan2(dirX, -dirZ), Math.min(1, dt * 8));
-          player.pos.x += dirX * swimSpeed * Math.min(1, mag) * dt;
-          player.pos.z += dirZ * swimSpeed * Math.min(1, mag) * dt;
+          const stepDist = swimSpeed * Math.min(1, mag) * dt;
+          const steps = Math.max(1, Math.ceil(stepDist / 0.18));
+          const sx = dirX * stepDist / steps, sz = dirZ * stepDist / steps;
+          for (let i = 0; i < steps; i++) {
+            player.pos.x += sx; player.pos.z += sz;
+            // Underwater rocks are solid: swim around them, or over the top.
+            ocean.resolveRockCollision(player.pos, 0.5);
+            world.clampToWater(player.pos, 0.5);
+          }
+        } else {
+          ocean.resolveRockCollision(player.pos, 0.5);
         }
         let dy = 0;
         if (ascend) dy += 2.8;
@@ -1343,6 +1363,8 @@ function boot() {
           if (player.pos.y > maxY) player.pos.y = maxY;
           const minY = wi.floorY + 0.62;
           if (player.pos.y < minY) player.pos.y = minY;
+          ocean.resolveRockCollision(player.pos, 0.5);
+          world.clampToWater(player.pos, 0.5);
         }
 
         S.swimPhase += dt * (moving ? (player.sprinting ? 9.5 : 7.2) : 3.0);
@@ -1706,6 +1728,141 @@ function boot() {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Underwater breathing / drowning
+  // -------------------------------------------------------------------------
+  function updateOxygen(dt) {
+    if (S.dead) return;
+    const submerged = !currentVehicle && S.swimming && player.pos.y < WLEVEL - 0.65;
+    if (submerged) {
+      if (S.oxygen > 0) {
+        S.oxygen = Math.max(0, S.oxygen - dt);
+        if (S.oxygen === 0 && !S.drownToast) {
+          S.drownToast = true;
+          toast('Drowning', 'No air left! You have 10 seconds to reach the surface.', 4200);
+        }
+      } else {
+        S.drowning = true;
+        player.health -= DROWN_DPS * dt;
+        S.flash = Math.max(S.flash, 0.12 + 0.1 * (0.5 + 0.5 * Math.sin(time * 7)));
+        S.drownHitTimer -= dt;
+        if (S.drownHitTimer <= 0) {
+          S.drownHitTimer = 0.85;
+          audio.hit();
+          S.shake = Math.max(S.shake, 0.12);
+        }
+        if (player.health <= 0) {
+          player.health = 0;
+          S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false;
+          wasted();
+          return;
+        }
+      }
+    } else {
+      S.drowning = false;
+      S.drownHitTimer = 0;
+      if (S.oxygen < OXYGEN_MAX) {
+        S.oxygen = Math.min(OXYGEN_MAX, S.oxygen + dt * 18);
+        if (S.oxygen > 3) S.drownToast = false;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Vehicle sinking + automatic ejection when driving into the sea
+  // -------------------------------------------------------------------------
+  function beginVehicleSinking(v) {
+    if (!v) return;
+    if (vehicleTransition) {
+      setVehicleDoor(vehicleTransition.v, vehicleTransition.side, false);
+      vehicleTransition = null;
+    }
+    const h = v.heading;
+    const fx = Math.sin(h), fz = -Math.cos(h);
+    const rx = Math.cos(h), rz = Math.sin(h);
+
+    // Detach the driver and place them in the water beside the car.
+    currentVehicle = null;
+    player.inVehicle = false;
+    releasePlayerFromVehicle();
+    let px = v.pos.x - rx * (v.spec.width * 0.5 + 1.2);
+    let pz = v.pos.z - rz * (v.spec.width * 0.5 + 1.2);
+    const b = world.WATER_BOUNDS;
+    px = clamp(px, b.minX + 2, b.maxX - 2);
+    pz = clamp(pz, b.minZ + 2, -60);
+    player.pos.set(px, WLEVEL - 0.55, pz);
+    ocean.resolveRockCollision(player.pos, 0.55);
+    const wi = world.waterInfoAt(player.pos.x, player.pos.z);
+    if (wi.depth > 1.12) {
+      S.swimming = true; S.swimPhase = 0;
+      player.pos.y = clamp(player.pos.y, wi.floorY + 0.62, WLEVEL - 0.18);
+      player.grounded = false;
+    } else {
+      S.swimming = false;
+      player.pos.y = world.groundHeightAt(player.pos.x, player.pos.z);
+      player.grounded = true;
+    }
+    player.vy = 0; player.heading = h;
+    player.human.root.visible = true;
+    player.human.root.position.copy(player.pos);
+    player.human.root.rotation.set(0, -player.heading, 0);
+    cameraYaw = h; cameraPitch = 0.12; vehicleCamHold = 0;
+    S.reloading = false; S.nearVehicle = null;
+    clearInputs();
+    audio.updateEngine(false, 0, 0);
+    audio.crash(0.85);
+    S.shake = Math.max(S.shake, 0.45);
+    S.crashCooldown = 0.7;
+
+    // Mark the car as a sinking wreck and give it a forward shove so it drifts
+    // into deeper water while it goes down.
+    v.isPlayer = false; v.parked = false; v.sirenOn = false; v.ai = null;
+    v.sinking = true; v._destroyed = false;
+    v.vel.x += fx * 5.0; v.vel.z += fz * 5.0;
+    v.sinkT = 0;
+    v.sinkVelY = 0;
+    v.sinkRoll = (Math.random() - 0.5) * 0.5;
+    v.sinkPitch = (Math.random() < 0.5 ? -1 : 1) * (0.18 + Math.random() * 0.24);
+    v.sinkYawRate = (Math.random() - 0.5) * 0.6;
+    sinkingVehicles.push(v);
+    toast('Splash', 'The car is sinking — swim to the surface!', 3600);
+  }
+
+  function updateSinkingVehicles(dt) {
+    for (let i = sinkingVehicles.length - 1; i >= 0; i--) {
+      const v = sinkingVehicles[i];
+      if (v._destroyed) { sinkingVehicles.splice(i, 1); continue; }
+      v.sinkT += dt;
+      // Horizontal drift with water drag.
+      v.pos.x += v.vel.x * dt;
+      v.pos.z += v.vel.z * dt;
+      const drag = Math.max(0, 1 - dt * 0.7);
+      v.vel.x *= drag; v.vel.z *= drag;
+      v.speed *= Math.max(0, 1 - dt * 1.5);
+      v.heading += v.sinkYawRate * dt;
+
+      // Sink to the seabed (which deepens as the car drifts seaward).
+      const floor = world.seabedHeightAt(v.pos.x, v.pos.z);
+      if (v.pos.y > floor) {
+        v.sinkVelY = Math.min(v.sinkVelY + 3.2 * dt, 4.2);
+        v.pos.y = Math.max(floor, v.pos.y - v.sinkVelY * dt);
+      } else {
+        v.pos.y = floor;
+        v.sinkVelY = 0;
+      }
+      const k = Math.min(1, v.sinkT / 2.0);
+      const e = k * k * (3 - 2 * k);
+      v.root.position.copy(v.pos);
+      v.root.rotation.set(v.sinkPitch * e, -v.heading, v.sinkRoll * e);
+      for (const w of v.wheels) w.mesh.rotation.x -= dt * 1.2 * (1 - e);
+
+      if (v.sinkT >= 2.2 && v.pos.y <= floor + 0.015) {
+        // Settled on the seabed as a sunken wreck.
+        sinkingVehicles.splice(i, 1);
+      }
+    }
+  }
+
   function updateCurrentVehicle(dt) {
     S.crashCooldown = Math.max(0, S.crashCooldown - dt);
     S.flash = Math.max(0, S.flash - dt * 1.8);
@@ -1725,6 +1882,13 @@ function boot() {
     const handbrake = keys.has('Space') || touchJump;
     S.throttleSmoothed += (throttle - S.throttleSmoothed) * Math.min(1, dt * 8);
     stepVehicle(v, dt, { throttle, steer, handbrake }, world);
+    // Driving off the waterfront edge into the sea: the car sinks and the
+    // driver is ejected automatically (bridges are above the water line).
+    const vWater = world.waterInfoAt(v.pos.x, v.pos.z);
+    if (vWater.inWater && v.pos.y < WLEVEL + 0.8) {
+      beginVehicleSinking(v);
+      return;
+    }
     if (v.impact > 0.32 && S.crashCooldown <= 0) {
       S.crashCooldown = 0.38;
       const k = clamp(v.impact, 0, 1);
@@ -1883,6 +2047,7 @@ function boot() {
   const hudCache = {
     money: -1, ammo: -1, reserve: -1, wanted: -1, evading: null, inV: null, speed: -1, hp: -1,
     carName: '', kicker: '', title: '', objective: '', dist: '', district: '', clock: '', prompt: '', flash: -1,
+    oxyShow: null, oxyText: '', oxyWidth: -1, oxyState: '',
   };
 
   function districtAt(x, z) {
@@ -1990,6 +2155,26 @@ function boot() {
       }
       el.interactPrompt.classList.toggle('hidden', !prompt);
       hudCache.prompt = promptId;
+    }
+    const oxyShow = !!(S.swimming && !currentVehicle && !S.dead && !S.overlayOpen);
+    if (oxyShow !== hudCache.oxyShow) {
+      el.oxygenHud.classList.toggle('hidden', !oxyShow);
+      hudCache.oxyShow = oxyShow;
+    }
+    if (oxyShow) {
+      const drowning = S.oxygen <= 0 || S.drowning;
+      const secs = drowning ? Math.ceil(player.health / DROWN_DPS) : Math.ceil(S.oxygen);
+      const text = Math.max(0, secs) + 's';
+      if (text !== hudCache.oxyText) { el.oxygenTime.textContent = text; hudCache.oxyText = text; }
+      const pct = Math.round(drowning ? clamp(player.health, 0, 100) : clamp(S.oxygen / OXYGEN_MAX, 0, 1) * 100);
+      if (pct !== hudCache.oxyWidth) { el.oxygenFill.style.width = pct + '%'; hudCache.oxyWidth = pct; }
+      const state = drowning ? 'danger' : S.oxygen <= 5 ? 'low' : 'ok';
+      if (state !== hudCache.oxyState) {
+        el.oxygenHud.classList.toggle('low', state === 'low');
+        el.oxygenHud.classList.toggle('danger', state === 'danger');
+        el.oxygenName.textContent = state === 'danger' ? 'DROWNING' : 'AIR';
+        hudCache.oxyState = state;
+      }
     }
     if (Math.abs(S.flash - hudCache.flash) > 0.01) {
       el.damageFlash.style.opacity = clamp(S.flash, 0, 1).toFixed(2);
@@ -2390,6 +2575,8 @@ function boot() {
         speed: currentVehicle.speed, jolt: currentVehicle.impact,
       });
     }
+    updateOxygen(dt);
+    if (S.dead) return;
     updateCops(dt);
     updateEnemies(dt);
     if (S.dead) return;
@@ -2652,6 +2839,7 @@ function boot() {
         }
       }
       time += dt;
+      if (S.started) updateSinkingVehicles(dt);
       if (!S.started) {
         updateIdleCamera();
         updateAmbient(dt);
@@ -2704,6 +2892,7 @@ function boot() {
     get peds() { return peds; },
     get parked() { return parked; },
     get traffic() { return traffic; },
+    get sinkingVehicles() { return sinkingVehicles; },
     get copUnits() { return copUnits; },
     enterVehicle, exitVehicle, fireWeapon, addWanted, spawnCop, spawnEnemy, startMission,
     completeMission, failMission, startGame, setPaused, togglePause,
