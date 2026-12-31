@@ -7,14 +7,15 @@
     <meta name="description" content="Liberty City: Shore Leave — a fan-made 3D open-world action game inspired by GTA IV." />
     <title>Liberty City: Shore Leave</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0d10'/%3E%3Ctext x='32' y='46' font-family='Impact,Arial Narrow,sans-serif' font-size='40' text-anchor='middle' fill='%23f2c45f'%3ELC%3C/text%3E%3C/svg%3E" />
-    <script type="module" crossorigin src="./assets/index-BcQK8_2G.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BIaK92P4.css">
+    <script type="module" crossorigin src="./assets/index-DE1CI3W3.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DyGw3bRU.css">
   </head>
   <body>
     <div id="app">
       <canvas id="game-canvas" aria-label="Liberty City 3D game view"></canvas>
       <div id="grade"></div>
       <div id="vignette"></div>
+      <div id="underwater-overlay"></div>
       <div id="damage-flash"></div>
 
       <!-- ============================ HUD ============================ -->
@@ -177,6 +178,8 @@
             <div><kbd>Tab / Q</kbd><span>Old phone menu</span></div>
             <div><kbd>H / M</kbd><span>Horn / Mute</span></div>
             <div><kbd>T / G</kbd><span>Open trunk / hood</span></div>
+            <div><kbd>Space / C</kbd><span>Swim up / dive underwater</span></div>
+            <div><kbd>Shift</kbd><span>Fast swim</span></div>
           </div>
         </div>
         <div class="start-credit">
