@@ -123,6 +123,13 @@ export class GameAudio {
   }
   uiClick() { this.tone(560, 0.07, 'triangle', 0.09, 0, 420); }
   horn() { this.tone(370, 0.35, 'square', 0.07); this.tone(440, 0.35, 'square', 0.05, 0.01); }
+  glassBreak() {
+    this.noise(0.24, 0.34, 3400, 'highpass', 0.8);
+    this.noise(0.32, 0.2, 1900, 'bandpass', 1.3, 0.015);
+    for (let i = 0; i < 6; i++) {
+      this.tone(2100 + Math.random() * 2600, 0.08 + Math.random() * 0.1, 'triangle', 0.03 + Math.random() * 0.025, i * 0.022, 1400 + Math.random() * 900);
+    }
+  }
   doorOpen() {
     this.noise(0.07, 0.11, 1500, 'bandpass', 1.4);
     this.tone(220, 0.08, 'square', 0.035, 0, 150);

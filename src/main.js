@@ -365,6 +365,7 @@ function boot() {
   const peds = [];
   const enemies = [];
   const transients = [];
+  const glassBursts = [];
   const rodPickups = [];
   let currentVehicle = null;
   let taxi = null;
@@ -1410,6 +1411,60 @@ function boot() {
     if (!currentVehicle && !player.inVehicle) {
       player.human.gun.visible = !S.hotdog && !S.fishing.active && S.punchTimer <= 0 && !S.phoneOpen && playerPhonePose < 0.05;
     }
+  }
+
+  // GTA IV-style break-in: wind up, drive an elbow through the driver window,
+  // then reach inside, open the door and climb in.
+  function applyPlayerSmashWindowPose(dt, tr, t) {
+    const h = player.human;
+    const armL = h.parts.armL, armR = h.parts.armR;
+    const elbowL = h.parts.elbowL, elbowR = h.parts.elbowR;
+    const torso = h.parts.torsoGroup, head = h.parts.headGroup, rig = h.rig;
+    const impact = tr.smashImpact;
+    const approach = tr.approach ?? 0.34;
+    let shoulderX, shoulderZ, elbowX, torsoY, lean, lunge, leftX, leftElbow;
+    if (t < impact) {
+      const u = clamp((t - approach) / Math.max(0.05, impact - approach), 0, 1);
+      const wind = Math.min(1, u / 0.42);
+      const strike = clamp((u - 0.42) / 0.58, 0, 1);
+      const e = strike * strike * (3 - 2 * strike);
+      shoulderX = lerp(lerp(0.15, -0.55, wind), 1.52, e);
+      shoulderZ = lerp(lerp(0.2, 1.02, wind), -0.28, e);
+      elbowX = lerp(lerp(0.5, 2.05, wind), 1.88, e);
+      torsoY = lerp(lerp(0, -0.36, wind), 0.32, e);
+      lean = lerp(lerp(0, 0.07, wind), -0.17, e);
+      lunge = lerp(0, 0.17, e);
+      leftX = lerp(0.32, 0.8, e);
+      leftElbow = lerp(0.2, 0.55, e);
+    } else {
+      const u = clamp((t - impact) / Math.max(0.05, (tr.swapT ?? 1.22) - impact), 0, 1);
+      const open = clamp(u / 0.58, 0, 1);
+      const settle = clamp((u - 0.58) / 0.42, 0, 1);
+      shoulderX = lerp(1.52, 0.98, open) - 0.24 * settle;
+      shoulderZ = lerp(-0.28, -0.12, open) + 0.28 * settle;
+      elbowX = lerp(1.88, 0.68, open) - 0.26 * settle;
+      torsoY = lerp(0.32, 0.06, open) * (1 - settle * 0.5);
+      lean = lerp(-0.17, -0.07, open) * (1 - settle * 0.5);
+      lunge = lerp(0.17, 0.05, open) * (1 - settle * 0.5);
+      leftX = lerp(0.8, 1.0, open);
+      leftElbow = lerp(0.55, 0.82, open);
+    }
+    const k = Math.min(1, dt * 22);
+    armR.rotation.x = lerp(armR.rotation.x, shoulderX, k);
+    armR.rotation.z = lerp(armR.rotation.z, shoulderZ, k);
+    armR.rotation.y = lerp(armR.rotation.y, 0.12, k);
+    if (elbowR) elbowR.rotation.x = lerp(elbowR.rotation.x, elbowX, k);
+    armL.rotation.x = lerp(armL.rotation.x, leftX, k);
+    armL.rotation.z = lerp(armL.rotation.z, 0.24, k);
+    armL.rotation.y = lerp(armL.rotation.y, 0, k);
+    if (elbowL) elbowL.rotation.x = lerp(elbowL.rotation.x, leftElbow, k);
+    torso.rotation.y = lerp(torso.rotation.y, torsoY, k);
+    torso.rotation.x = lerp(torso.rotation.x, 0, k);
+    head.rotation.x = lerp(head.rotation.x, -0.04, k);
+    head.rotation.y = lerp(head.rotation.y, -torsoY * 0.5, k);
+    rig.rotation.x = lerp(rig.rotation.x, lean, k);
+    rig.rotation.z = lerp(rig.rotation.z, 0, k);
+    rig.position.z = lerp(rig.position.z, -lunge, k);
   }
 
   // Reach through the open door, grab the driver, haul them out and shove them
@@ -2534,6 +2589,94 @@ function boot() {
     }
   }
 
+  const glassShardGeo = new THREE.CircleGeometry(0.052, 3);
+  function spawnGlassBurst(pos, outX, outZ) {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xc9eef8, roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.82,
+      side: THREE.DoubleSide, depthWrite: false, emissive: 0x3a5d66, emissiveIntensity: 0.25,
+    });
+    const pieces = [];
+    for (let i = 0; i < 18; i++) {
+      const mesh = new THREE.Mesh(glassShardGeo, mat);
+      mesh.position.set(
+        pos.x + (Math.random() - 0.5) * 0.62,
+        pos.y + (Math.random() - 0.5) * 0.34,
+        pos.z + (Math.random() - 0.5) * 0.62,
+      );
+      const sx = 0.5 + Math.random() * 1.05;
+      const sy = sx * (0.55 + Math.random() * 0.85);
+      mesh.scale.set(sx, sy, 1);
+      mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+      group.add(mesh);
+      const life = 0.8 + Math.random() * 0.55;
+      pieces.push({
+        mesh, sx, sy, life, max: life,
+        vx: outX * (0.8 + Math.random() * 2.2) + (Math.random() - 0.5) * 1.9,
+        vy: 1.0 + Math.random() * 2.7,
+        vz: outZ * (0.8 + Math.random() * 2.2) + (Math.random() - 0.5) * 1.9,
+        rx: (Math.random() - 0.5) * 14, ry: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14,
+      });
+    }
+    scene.add(group);
+    glassBursts.push({ group, pieces, mat, age: 0 });
+  }
+
+  function updateGlassBursts(dt) {
+    for (let i = glassBursts.length - 1; i >= 0; i--) {
+      const b = glassBursts[i];
+      b.age += dt;
+      b.mat.opacity = 0.82 * clamp(1 - (b.age - 0.85) / 0.55, 0, 1);
+      let anyAlive = false;
+      for (const p of b.pieces) {
+        if (p.life <= 0) continue;
+        anyAlive = true;
+        p.life -= dt;
+        p.vy -= 9.8 * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        const gy = world.groundHeightAt(p.mesh.position.x, p.mesh.position.z) + 0.02;
+        if (p.mesh.position.y < gy) {
+          p.mesh.position.y = gy;
+          if (p.vy < -1.2) { p.vy = -p.vy * 0.22; p.vx *= 0.55; p.vz *= 0.55; }
+          else { p.vy = 0; p.vx *= Math.max(0, 1 - dt * 6); p.vz *= Math.max(0, 1 - dt * 6); }
+        }
+        p.mesh.rotation.x += p.rx * dt;
+        p.mesh.rotation.y += p.ry * dt;
+        p.mesh.rotation.z += p.rz * dt;
+        const fade = clamp(p.life / Math.min(0.35, p.max), 0, 1);
+        p.mesh.scale.set(p.sx * fade, p.sy * fade, 1);
+        if (p.life <= 0) p.mesh.visible = false;
+      }
+      if (!anyAlive || b.age > 1.45) {
+        scene.remove(b.group);
+        b.mat.dispose();
+        glassBursts.splice(i, 1);
+      }
+    }
+  }
+
+  function smashVehicleWindow(tr) {
+    const v = tr.v;
+    const pane = tr.windowPart && tr.windowPart.pane;
+    let pos;
+    if (pane) {
+      v.root.updateMatrixWorld(true);
+      pos = pane.getWorldPosition(new THREE.Vector3());
+      pane.visible = false;
+      tr.windowPart.broken = true;
+    } else {
+      pos = new THREE.Vector3(v.pos.x, v.pos.y + 1.05, v.pos.z);
+    }
+    spawnGlassBurst(pos, tr.outward.x, tr.outward.z);
+    v.unlocked = true;
+    audio.glassBreak();
+    audio.hit();
+    S.shake = Math.max(S.shake, 0.16);
+    toast(v.name || v.spec.name, 'Vitre brisée — portière déverrouillée', 1700);
+  }
+
   function destroyVehicle(v) {
     if (!v || v._destroyed) return;
     v._destroyed = true; v.health = 0;
@@ -3098,6 +3241,17 @@ function boot() {
             speed: 0, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: 0,
           });
           applyPlayerVehicleTheftPose(dt, tr, u);
+        } else if (tr.smash) {
+          const px = tr.to.x, pz = tr.to.z;
+          player.pos.set(px, world.groundHeightAt(px, pz), pz);
+          player.heading = tr.toHeading;
+          player.human.root.position.copy(player.pos);
+          player.human.root.rotation.y = -player.heading;
+          if (player.human.gun) player.human.gun.visible = false;
+          animateHumanoid(player.human, {
+            speed: 0, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: 0,
+          });
+          applyPlayerSmashWindowPose(dt, tr, tr.t);
         }
       } else if (tr.type === 'exit' && tr.swapped) {
         const u = clamp((tr.t - 0.28) / 0.44, 0, 1);
@@ -3379,6 +3533,23 @@ function boot() {
     return true;
   }
 
+  function nearestDoorSide(v) {
+    const h = v.heading, rx = Math.cos(h), rz = Math.sin(h);
+    const lat = (player.pos.x - v.pos.x) * rx + (player.pos.z - v.pos.z) * rz;
+    return Math.abs(lat) < 0.35 ? 'left' : (lat >= 0 ? 'right' : 'left');
+  }
+
+  // Parked, empty and still-locked cars need a window smashed before the door
+  // can be opened. Cars the player already unlocked keep normal entry.
+  function needsWindowSmash(v, side = nearestDoorSide(v)) {
+    if (!v || v === currentVehicle) return false;
+    if (v.driverHuman && !v.driverHuman.dead) return false;
+    if (v.unlocked) return false;
+    if (v.ai || Math.abs(v.speed) > 0.8) return false;
+    const d = v.parts && v.parts.doors && v.parts.doors[side];
+    return !!(d && d.pane && d.pane.visible);
+  }
+
   function enterVehicle(v) {
     if (!v || v === currentVehicle || !canPlay() || vehicleTransition) return;
     if (S.fishing.active) stopFishing(true);
@@ -3396,6 +3567,7 @@ function boot() {
     const sideSgn = side === 'left' ? -1 : 1;
     const driver = (v.driverHuman && !v.driverHuman.dead) ? v.driverHuman : null;
     const occupied = !!driver;
+    const smash = needsWindowSmash(v, side);
     let wasCop = false;
     if (v.ai) {
       const i = traffic.indexOf(v);
@@ -3408,8 +3580,10 @@ function boot() {
     if (!parked.includes(v)) parked.push(v);
     v.parked = true;
     v.lastDoorSide = side;
-    setVehicleDoor(v, side, true);
-    audio.doorOpen();
+    if (!smash) {
+      setVehicleDoor(v, side, true);
+      audio.doorOpen();
+    }
     const toX = v.pos.x + rx * sideSgn * (v.spec.width / 2 + 0.7);
     const toZ = v.pos.z + rz * sideSgn * (v.spec.width / 2 + 0.7);
     let ejectX = v.pos.x + rx * sideSgn * (v.spec.width / 2 + 1.15);
@@ -3433,6 +3607,8 @@ function boot() {
     vehicleTransition = {
       type: 'enter', v, side, sideSgn, t: 0, swapped: false, closed: false, wasCop,
       occupied, driver, driverDetached: false, driverReleased: false,
+      smash, windowPart: smash ? v.parts.doors[side] : null, smashed: false, doorOpened: false,
+      smashImpact: smash ? 0.62 : 0, doorOpenT: smash ? 0.86 : 0,
       from: { x: player.pos.x, z: player.pos.z }, to: { x: toX, z: toZ },
       outward: { x: rx * sideSgn, z: rz * sideSgn },
       fromHeading: player.heading,
@@ -3440,16 +3616,17 @@ function boot() {
       eject: { x: ejectX, z: ejectZ },
       driverEject: { x: ejectX, y: world.groundHeightAt(ejectX, ejectZ), z: ejectZ },
       ejectHeading,
-      approach: occupied ? 0.5 : 0.28,
-      swapT: occupied ? 1.3 : 0.28,
-      closeT: occupied ? 1.7 : 0.52,
-      endT: occupied ? 2.05 : 0.96,
+      approach: occupied ? 0.5 : smash ? 0.34 : 0.28,
+      swapT: occupied ? 1.3 : smash ? 1.22 : 0.28,
+      closeT: occupied ? 1.7 : smash ? 1.56 : 0.52,
+      endT: occupied ? 2.05 : smash ? 1.92 : 0.96,
     };
   }
 
   function finishEnterSwap(tr) {
     const v = tr.v;
     v.driverHuman = null;
+    v.unlocked = true;
     const pi = parked.indexOf(v);
     if (pi >= 0) parked.splice(pi, 1);
     v.isPlayer = true; v.parked = false;
@@ -3625,6 +3802,14 @@ function boot() {
     const endT = tr.endT ?? 0.96;
     if (tr.type === 'enter') {
       if (tr.occupied) updateOccupiedEnter(tr, dt);
+      if (tr.smash) {
+        if (!tr.smashed && tr.t >= tr.smashImpact) { tr.smashed = true; smashVehicleWindow(tr); }
+        if (!tr.doorOpened && tr.t >= tr.doorOpenT) {
+          tr.doorOpened = true;
+          setVehicleDoor(tr.v, tr.side, true);
+          audio.doorOpen();
+        }
+      }
       if (!tr.swapped && tr.t >= swapT) { tr.swapped = true; finishEnterSwap(tr); }
     } else {
       if (!tr.swapped) {
@@ -4260,7 +4445,12 @@ function boot() {
       } else if (!inV) {
         const nv = findNearestVehicle(4.2);
         S.nearVehicle = nv;
-        if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
+        if (nv) {
+          prompt = needsWindowSmash(nv)
+            ? `Casser la vitre — ${nv.name || nv.spec.name}`
+            : `Steal the ${nv.name || nv.spec.name}`;
+          promptExtra = true;
+        }
         else if (S.hasRod && !S.swimming && findWaterCastPoint(11.2)) { prompt = 'Pêcher'; promptExtra = true; }
         else if (S.hotdog && !S.hotdogPending) { prompt = 'Manger le hot-dog'; promptExtra = true; }
         else if (nearAngler) { prompt = `Frapper le pêcheur avec ${IS_TOUCH_DEVICE ? 'PUNCH' : 'V'} pour voler sa canne`; promptExtra = false; }
@@ -5012,6 +5202,7 @@ function boot() {
         updatePlaying(dt);
       }
       updateTransients(dt);
+      updateGlassBursts(dt);
       world.update(dt, time, camera, S.started ? player.pos : null);
       const camUnder = S.started && !S.overlayOpen && camera.position.y < world.WATER_LEVEL - 0.03;
       world.setUnderwater(camUnder);

@@ -240,6 +240,7 @@ function buildCarMesh(type, color) {
     wheelGrp.position.set(driver.x, dashY + 0.055, driver.z - 0.42);
     wheelGrp.rotation.x = -0.30;
     tilt.add(wheelGrp);
+    parts.steeringWheel = wheelGrp;
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.022, 8, 18), trim);
     rim.castShadow = false; wheelGrp.add(rim);
     const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.022, 0.024), chrome);
@@ -287,6 +288,7 @@ function buildCarMesh(type, color) {
       addBox(pivot, 0.03, 0.03, 0.05, tailMat, side * 0.018, panelH * 0.76, doorLen * 0.97, { castShadow: false });
       parts.doors[side < 0 ? 'left' : 'right'] = {
         pivot, axis: 'y', closedRot: 0, openRot: side * 1.08, angle: 0, target: 0, speed: 3.4,
+        pane, broken: false,
       };
     }
   }
@@ -474,8 +476,13 @@ function buildCarMesh(type, color) {
   // Collapse the dozens of static body boxes into one mesh per material and
   // do the same for each animated panel (doors, hood, trunk).
   const animatedPivots = [parts.doors.left.pivot, parts.doors.right.pivot, parts.hood.pivot, parts.trunk.pivot];
-  for (const pivot of animatedPivots) mergeGroupByMaterial(pivot);
-  mergeGroupByMaterial(tilt, animatedPivots);
+  for (const key of ['left', 'right']) {
+    const d = parts.doors[key];
+    mergeGroupByMaterial(d.pivot, d.pane ? [d.pane] : []);
+  }
+  mergeGroupByMaterial(parts.hood.pivot);
+  mergeGroupByMaterial(parts.trunk.pivot);
+  mergeGroupByMaterial(tilt, parts.steeringWheel ? animatedPivots.concat([parts.steeringWheel]) : animatedPivots);
 
   return { root, tilt, wheels, lights, spec, extras, parts, driver };
 }
@@ -492,7 +499,7 @@ export function createVehicle(scene, world, type = 'sedan', opts = {}) {
     pos: new THREE.Vector3(opts.x || 0, 0.04, opts.z || 0), heading: opts.heading || 0, vel: new THREE.Vector3(), speed: 0,
     steering: 0, steerVisual: 0, radius: spec.radius, health: 100, maxHealth: 100, isPolice: type === 'police',
     isPlayer: false, sirenOn: false, ai: null, stunned: 0, impact: 0, wheelSpin: 0, label: opts.label || spec.name,
-    parked: !!opts.parked, missionLocked: false,
+    parked: !!opts.parked, missionLocked: false, unlocked: !!opts.unlocked,
   };
   placeVehicle(v, opts.x || 0, opts.z || 0, opts.heading || 0, world);
   return v;
@@ -601,10 +608,13 @@ export function stepVehicle(v, dt, input, world) {
   v.steerVisual += (steerIn * 0.5 - v.steerVisual) * Math.min(1, dt * 9);
   v.wheelSpin -= (v.speed / spec.wheelR) * dt;
   for (const w of v.wheels) {
-    if (w.front) w.pivot.rotation.y = v.steerVisual;
+    // Positive steer turns the car right; model front is local -Z, so a right
+    // turn needs a negative Y rotation on the wheel pivots.
+    if (w.front) w.pivot.rotation.y = -v.steerVisual;
     w.mesh.rotation.x = v.wheelSpin;
   }
-  const rollTarget = -steerIn * clamp(absV / spec.maxSpeed, 0, 1) * 0.055;
+  if (v.parts && v.parts.steeringWheel) v.parts.steeringWheel.rotation.z = -steerIn * 1.85;
+  const rollTarget = steerIn * clamp(absV / spec.maxSpeed, 0, 1) * 0.055;
   const pitchTarget = clamp(throttle, -1, 1) * (throttle > 0 ? 0.018 : -0.028) * clamp(absV / 8 + 0.2, 0, 1);
   v.tilt.rotation.z += (rollTarget - v.tilt.rotation.z) * Math.min(1, dt * 6);
   v.tilt.rotation.x += (pitchTarget - v.tilt.rotation.x) * Math.min(1, dt * 6);
@@ -669,7 +679,7 @@ export function stepTrafficVehicle(v, dt, world) {
   v.root.rotation.y = -v.heading;
   v.wheelSpin -= (v.speed / v.spec.wheelR) * dt;
   for (const w of v.wheels) {
-    if (w.front) w.pivot.rotation.y = clamp(diff * 1.2, -0.4, 0.4);
+    if (w.front) w.pivot.rotation.y = -clamp(diff * 1.2, -0.4, 0.4);
     w.mesh.rotation.x = v.wheelSpin;
   }
 }
