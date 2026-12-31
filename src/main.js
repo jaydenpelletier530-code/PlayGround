@@ -14,7 +14,10 @@ import {
 } from './vehicles.js';
 import { GameAudio } from './audio.js';
 import { Minimap } from './minimap.js';
-import { createHotDog, createRawHotDog, createPhoneMesh, createSpatula, createChefHat } from './props.js';
+import {
+  createHotDog, createRawHotDog, createPhoneMesh, createSpatula, createChefHat,
+  createFishingRod, createFish, createBucket,
+} from './props.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -31,13 +34,82 @@ const $ = (id) => document.getElementById(id);
 
 const SPAWN = { x: -30, z: -34, heading: 0 };
 const TAXI_SPOT = { x: 3.0, z: -34, heading: 0 };
-const HOTDOG_POS = { x: -11, z: -47.6 };
+const HOTDOG_POS = { x: WORLD.HOTDOG.x, z: WORLD.HOTDOG.z };
 const HOTDOG_COST = 25;
 const HOTDOG_STEAL_TIME = 10;
-const COOK_STATION = { x: -10.9, z: -48.72, heading: Math.PI };
+const COOK_STATION = { x: HOTDOG_POS.x + 0.1, z: HOTDOG_POS.z - 1.12, heading: Math.PI };
 const HOTDOG_SLOTS = [-0.66, -0.22, 0.22, 0.66].map((dx, i) => ({
   x: HOTDOG_POS.x + dx, y: 1.745, z: HOTDOG_POS.z + 0.3, rotY: [-0.06, 0.04, -0.03, 0.05][i],
 }));
+// Waterfront fishing spot: NPC anglers line the Castle Gardens balustrade,
+// well away from the relocated hot-dog cart.
+const FISHING_SPOTS = [
+  { x: -30.0, z: -52.25, heading: 0, variant: 4 },
+  { x: -25.2, z: -52.25, heading: 0, variant: 1 },
+  { x: -20.4, z: -52.25, heading: 0, variant: 2 },
+];
+const FISH_SPECIES = [
+  { name: 'Sardine', length: 0.34, color: 0x93a8b6, belly: 0xe4ebee, top: 0x3d6f8e, weight: [0.2, 0.5] },
+  { name: 'Maquereau', length: 0.48, color: 0x6f95a8, belly: 0xdde6e8, top: 0x2d5e77, weight: [0.5, 1.2] },
+  { name: 'Bar rayé', length: 0.62, color: 0xa9b8bd, belly: 0xf0f2ee, top: 0x445b63, weight: [1.2, 3.4] },
+  { name: 'Carpe', length: 0.58, color: 0xc79a4a, belly: 0xf1d99a, top: 0x7e5a24, weight: [2.0, 5.5] },
+  { name: 'Brochet', length: 0.72, color: 0x6b8e52, belly: 0xc8d99b, top: 0x33552f, weight: [2.5, 6.8] },
+];
+const GIANT_FISH = {
+  name: 'Silure géant', length: 1.65, color: 0x416f78, belly: 0xb4d2ce, top: 0x1f4249,
+  weight: [28, 64], giant: true,
+};
+
+const FISH_LINE_POINTS = 15;
+
+function createBobber() {
+  const g = new THREE.Group();
+  const top = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.MeshStandardMaterial({ color: 0xd83a2a, roughness: 0.45 }),
+  );
+  top.position.y = 0.02;
+  const bottom = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 10, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.45),
+    new THREE.MeshStandardMaterial({ color: 0xf3eee2, roughness: 0.5 }),
+  );
+  bottom.position.y = 0.02;
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.008, 0.008, 0.16, 6),
+    new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.6 }),
+  );
+  stem.position.y = -0.09;
+  g.add(top, bottom, stem);
+  g.scale.setScalar(1.15);
+  return g;
+}
+
+function makeFishingLine() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FISH_LINE_POINTS * 3), 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0xe9efe9, transparent: true, opacity: 0.72, depthWrite: false });
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false;
+  line.visible = false;
+  return { line, geo, mat };
+}
+
+/** Rebuild a sagging fishing line between a rod tip and a bobber. */
+function updateFishingLine(geo, tip, bobber, sag = 0.7, sway = 0, time = 0) {
+  const attr = geo.attributes.position;
+  for (let i = 0; i < FISH_LINE_POINTS; i++) {
+    const u = i / (FISH_LINE_POINTS - 1);
+    const sagK = Math.sin(u * Math.PI);
+    const wave = Math.sin(time * 7 + u * 9) * sway * sagK;
+    attr.setXYZ(
+      i,
+      lerp(tip.x, bobber.x, u) + wave * 0.4,
+      lerp(tip.y, bobber.y, u) - sag * sagK,
+      lerp(tip.z, bobber.z, u) + wave * 0.25,
+    );
+  }
+  attr.needsUpdate = true;
+}
 
 const GARAGE = { x: 148, z: 77.2 };
 const LOT = { x: 40.5, z: -13 };
@@ -157,6 +229,15 @@ function boot() {
     stealTimer: 0, stealWarned: false, snatchSprint: 0, snatchMove: 0, snatchDir: { x: 0, z: 1 },
     swimming: false, underwater: false, swimPhase: 0, swimHintShown: false,
     oxygen: OXYGEN_MAX, drowning: false, drownToast: false, drownHitTimer: 0,
+    hasRod: false, fishCaught: 0, giantCaught: 0,
+    fishing: {
+      active: false, phase: 'idle', timer: 0, wait: 0, progress: 0, tension: 0,
+      targetX: 0, targetZ: 0, fish: null, catchTimer: 0, castT: 0, reelHold: 0,
+      nibbleT: 0, fightT: 0, castDur: 0.72, biteWindow: 0, bobX: 0, bobZ: 0, bobY: 0,
+      reelHeld: false, caught: false, giant: false, fishSpec: null, castResult: null,
+    },
+    punchTimer: 0, punchDuration: 0.4, punchCooldown: 0, punchHitDone: false, punchTarget: null,
+    punchCombo: 0, punchComboTimer: 0,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -196,6 +277,19 @@ function boot() {
   playerHotDogMesh.visible = false;
   playerHotDogMesh.position.set(0, -0.79, -0.06);
   player.human.parts.armR.add(playerHotDogMesh);
+
+  // Fishing rod: slung across the back while exploring, moved to the right
+  // hand while the player is fishing or reeling a catch in.
+  const playerRod = createFishingRod();
+  playerRod.visible = false;
+  player.human.parts.armR.add(playerRod);
+  const playerFishLine = makeFishingLine();
+  scene.add(playerFishLine.line);
+  const playerBobber = createBobber();
+  playerBobber.visible = false;
+  scene.add(playerBobber);
+  let playerCatchFish = null;
+  let playerCatchFishGiant = false;
 
   const hotdogCart = {
     slots: HOTDOG_SLOTS.map(() => ({ state: 'cooked', pop: 0 })),
@@ -256,6 +350,7 @@ function boot() {
   const peds = [];
   const enemies = [];
   const transients = [];
+  const rodPickups = [];
   let currentVehicle = null;
   let taxi = null;
   let vehicleTransition = null;
@@ -453,9 +548,681 @@ function boot() {
     peds.push(p);
     return p;
   }
+
+  // -------------------------------------------------------------------------
+  // Fishing: NPC anglers along the waterfront, rod pickups, player fishing
+  // -------------------------------------------------------------------------
+  const _fishingTip = new THREE.Vector3();
+  const rodPickupRingGeo = new THREE.RingGeometry(0.6, 0.74, 28);
+
+  function spawnAngler(spot, index) {
+    const human = createPed({
+      variant: spot.variant,
+      hairStyle: index === 1 ? 'long' : 'short',
+      glasses: index === 0,
+      cap: index === 2 ? 0x4c5a3c : null,
+    });
+    scene.add(human.root);
+    const rod = createFishingRod();
+    rod.position.set(0.015, -0.73, -0.05);
+    rod.rotation.set(0.82, 0.08, 0.12);
+    rod.scale.setScalar(0.78);
+    human.parts.armR.add(rod);
+    const line = makeFishingLine();
+    scene.add(line.line);
+    const bobber = createBobber();
+    scene.add(bobber);
+    const bucket = createBucket();
+    bucket.scale.setScalar(0.72);
+    bucket.position.set(spot.x + (index % 2 === 0 ? 0.85 : -0.85), world.groundHeightAt(spot.x, spot.z), spot.z + 0.35);
+    scene.add(bucket);
+    const p = {
+      kind: 'angler', human, spot, spotIndex: index, bucket,
+      pos: new THREE.Vector3(spot.x, world.groundHeightAt(spot.x, spot.z), spot.z),
+      heading: spot.heading, speed: 0, wait: 0, panic: 0, health: 60, dead: false, deadTime: 0,
+      hasRod: true, rodTaken: false, rod, line, bobber,
+      bobBaseX: spot.x + (index % 2 === 0 ? 0.55 : -0.55),
+      bobBaseZ: -61.1 - (index % 3) * 0.85,
+      bitePhase: Math.random() * 6.28, biteTimer: 2.5 + Math.random() * 4.5, bitePulse: 0,
+    };
+    human.hitMesh.userData.entity = p;
+    human.root.position.copy(p.pos);
+    human.root.rotation.y = -p.heading;
+    peds.push(p);
+    return p;
+  }
+
+  function spawnAnglers() {
+    for (let i = 0; i < FISHING_SPOTS.length; i++) spawnAngler(FISHING_SPOTS[i], i);
+  }
+
+  function dropAnglerRod(p) {
+    if (!p || !p.hasRod) return;
+    p.hasRod = false;
+    p.rod.visible = false;
+    p.line.line.visible = false;
+    p.bobber.visible = false;
+    let dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+    let l = Math.hypot(dx, dz);
+    if (l < 0.01) { dx = 0; dz = 1; l = 1; }
+    let gx = p.pos.x + (dx / l) * 0.72, gz = p.pos.z + (dz / l) * 0.72;
+    const test = { x: gx, z: gz };
+    world.constrainToWalkable(test, 0.28);
+    world.resolveColliders(test, 0.28);
+    gx = test.x; gz = test.z;
+    const rod = createFishingRod();
+    rod.scale.setScalar(0.78);
+    rod.rotation.set(0, Math.atan2(dx, dz) + 1.2, Math.PI / 2 - 0.12);
+    rod.position.set(gx, world.groundHeightAt(gx, gz) + 0.1, gz);
+    scene.add(rod);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xa8e8ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const ring = new THREE.Mesh(rodPickupRingGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(gx, world.groundHeightAt(gx, gz) + 0.035, gz);
+    scene.add(ring);
+    rodPickups.push({ x: gx, z: gz, rod, ring, ringMat, owner: p, taken: false, phase: Math.random() * 6.28 });
+    if (!S.hasRod) {
+      toast('Canne à pêche', 'Le pêcheur a lâché sa canne ! Ramassez-la avec E.', 3000);
+    }
+  }
+
+  function updateRodPickups(dt) {
+    for (let i = rodPickups.length - 1; i >= 0; i--) {
+      const pk = rodPickups[i];
+      if (pk.taken) { rodPickups.splice(i, 1); continue; }
+      const gy = world.groundHeightAt(pk.x, pk.z);
+      pk.rod.position.y = gy + 0.11 + Math.sin(time * 2.2 + pk.phase) * 0.025;
+      pk.rod.rotation.z = Math.PI / 2 - 0.12;
+      pk.ring.scale.setScalar(1 + Math.sin(time * 3.2 + pk.phase) * 0.08);
+      pk.ringMat.opacity = 0.45 + 0.25 * (0.5 + 0.5 * Math.sin(time * 3.6 + pk.phase));
+    }
+  }
+
+  function nearestRodPickup(maxDist = 2.4) {
+    let best = null, bestD = maxDist * maxDist;
+    for (const pk of rodPickups) {
+      if (pk.taken) continue;
+      const dx = pk.x - player.pos.x, dz = pk.z - player.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD) { bestD = d2; best = pk; }
+    }
+    return best;
+  }
+
+  function pickUpRod(pk) {
+    if (!pk || pk.taken) return;
+    if (S.hasRod) { toast('Canne à pêche', 'Vous avez déjà une canne.', 1400); return; }
+    pk.taken = true;
+    scene.remove(pk.rod); scene.remove(pk.ring);
+    const idx = rodPickups.indexOf(pk); if (idx >= 0) rodPickups.splice(idx, 1);
+    if (pk.owner) pk.owner.rodTaken = true;
+    S.hasRod = true;
+    setPlayerRodMount(false);
+    audio.blip();
+    audio.tone(880, 0.12, 'triangle', 0.06, 0.08);
+    toast('Canne à pêche', 'Canne obtenue ! Au bord de l’eau, appuyez sur E pour pêcher.', 4200);
+  }
+
+  function setPlayerRodMount(inHand) {
+    const armR = player.human.parts.armR;
+    const torso = player.human.parts.torsoGroup;
+    const target = inHand ? armR : torso;
+    if (playerRod.parent !== target) target.add(playerRod);
+    if (inHand) {
+      playerRod.position.set(0.015, -0.73, -0.05);
+      playerRod.rotation.set(0.82, 0.08, 0.12);
+      playerRod.scale.setScalar(0.85);
+    } else {
+      playerRod.position.set(0.15, -0.45, 0.19);
+      playerRod.rotation.set(0.1, 0.12, -2.62);
+      playerRod.scale.setScalar(0.78);
+    }
+    playerRod.visible = S.hasRod;
+  }
+
+  function findWaterCastPoint(maxRadius = 11.2) {
+    if (world.onBridge(player.pos.x, player.pos.z)) return null;
+    const px = player.pos.x, pz = player.pos.z;
+    for (let ring = 0; ring < 6; ring++) {
+      const rad = 4.2 + ring * 2.0;
+      if (rad > maxRadius) break;
+      let best = null, bestScore = Infinity;
+      for (let i = 0; i < 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        const x = px + Math.cos(a) * rad;
+        const z = pz + Math.sin(a) * rad;
+        const wi = world.waterInfoAt(x, z);
+        if (!wi.inWater || wi.depth < 0.3) continue;
+        const dirA = Math.atan2(Math.cos(a), -Math.sin(a));
+        const diff = Math.abs(wrapAngle(dirA - player.heading));
+        const score = rad + diff * 1.1;
+        if (score < bestScore) {
+          bestScore = score;
+          best = { x, z, rad, angle: a };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function rollCatch() {
+    const forceGiant = S.giantCaught === 0 && S.fishCaught >= 3;
+    const giant = forceGiant || Math.random() < 0.18;
+    if (giant) {
+      const w = GIANT_FISH.weight;
+      return {
+        name: GIANT_FISH.name, length: GIANT_FISH.length, color: GIANT_FISH.color,
+        belly: GIANT_FISH.belly, top: GIANT_FISH.top, giant: true,
+        weightVal: w[0] + Math.random() * (w[1] - w[0]),
+      };
+    }
+    const sp = FISH_SPECIES[Math.floor(Math.random() * FISH_SPECIES.length)];
+    return {
+      ...sp, giant: false,
+      weightVal: sp.weight[0] + Math.random() * (sp.weight[1] - sp.weight[0]),
+    };
+  }
+
+  function spawnCatchFish(spec) {
+    if (playerCatchFish) { scene.remove(playerCatchFish); playerCatchFish = null; }
+    const fish = createFish({
+      length: spec.length, color: spec.color, belly: spec.belly, top: spec.top, giant: !!spec.giant,
+    });
+    scene.add(fish);
+    playerCatchFish = fish;
+    playerCatchFishGiant = !!spec.giant;
+  }
+
+  function stopFishing(silent = false) {
+    const f = S.fishing;
+    const had = f.active;
+    f.active = false; f.phase = 'idle'; f.progress = 0; f.tension = 0; f.timer = 0;
+    f.castResult = null; f.caught = false; f.giant = false; f.reelHeld = false; f.fishSpec = null;
+    if (playerCatchFish) { scene.remove(playerCatchFish); playerCatchFish = null; }
+    playerCatchFishGiant = false;
+    playerBobber.visible = false;
+    playerFishLine.line.visible = false;
+    if (S.hasRod) setPlayerRodMount(false);
+    else playerRod.visible = false;
+    if (had && !silent && S.hasRod) toast('Pêche', 'Ligne retirée.', 1400);
+  }
+
+  function startFishing(pt = null) {
+    if (!S.hasRod || S.dead || currentVehicle || S.swimming || S.fishing.active || !canPlay()) return false;
+    if (!pt) pt = findWaterCastPoint(11.2);
+    if (!pt) {
+      toast('Pêche', 'Approchez-vous du bord de l’eau pour pêcher.', 2200);
+      return false;
+    }
+    const f = S.fishing;
+    f.active = true; f.phase = 'cast'; f.castT = 0; f.castDur = 0.72;
+    f.targetX = pt.x; f.targetZ = pt.z;
+    f.wait = 2.6 + Math.random() * 3.2; f.timer = 0;
+    f.progress = 0; f.tension = 0; f.biteWindow = 0;
+    f.castResult = null; f.caught = false; f.giant = false;
+    f.bobX = pt.x; f.bobZ = pt.z; f.bobY = WLEVEL + 0.04;
+    f.fightT = 0; f.reelHold = 0; f.nibbleT = 0; f.reelHeld = false;
+    if (S.eating) { S.eating = false; S.eatTimer = 0; S.eatBiteDone = false; S.eatBiteIndex = 0; }
+    S.hotdogAction = 'none'; S.hotdogActionTimer = 0;
+    S.snatchMove = 0; S.punchTimer = 0; S.punchHitDone = false; S.punchTarget = null;
+    const dx = pt.x - player.pos.x, dz = pt.z - player.pos.z;
+    player.heading = Math.atan2(dx, -dz);
+    player.human.root.rotation.y = -player.heading;
+    setPlayerRodMount(true);
+    playerRod.visible = true;
+    playerBobber.visible = true;
+    playerFishLine.line.visible = true;
+    audio.noise(0.16, 0.06, 1300, 'bandpass', 0.7);
+    toast('Pêche', 'Lancer ! Attendez qu’un poisson morde…', 2200);
+    return true;
+  }
+
+  function interactFishing() {
+    const f = S.fishing;
+    if (!f.active) return;
+    if (f.phase === 'bite') {
+      f.phase = 'reel';
+      f.progress = 0; f.tension = 0; f.fightT = 0; f.reelHold = 0; f.nibbleT = 0;
+      audio.tone(520, 0.06, 'square', 0.05);
+      toast('Pêche', f.castResult && f.castResult.giant ? 'C’est lourd ! Maintenez E pour rembobiner !' : 'Ferré ! Maintenez E pour rembobiner.', 2400);
+    } else if (f.phase === 'wait' || f.phase === 'cast') {
+      stopFishing(false);
+    }
+  }
+
+  function beginCatch() {
+    const f = S.fishing;
+    const spec = f.castResult || rollCatch();
+    f.castResult = spec;
+    f.phase = 'catch'; f.catchTimer = 0; f.caught = true; f.giant = !!spec.giant;
+    spawnCatchFish(spec);
+    audio.noise(0.35, 0.16, 700, 'bandpass', 0.8);
+    if (spec.giant) {
+      audio.tone(196, 0.32, 'sawtooth', 0.075);
+      audio.tone(261.6, 0.34, 'triangle', 0.09, 0.08);
+      audio.tone(392, 0.5, 'triangle', 0.1, 0.2);
+      toast('Prise légendaire', `${spec.name} ! ${spec.length.toFixed(2)} m · ${spec.weightVal.toFixed(1)} kg — SILURE GÉANT !`, 5400);
+      S.giantCaught++;
+      S.shake = Math.max(S.shake, 0.26);
+    } else {
+      audio.tone(660, 0.12, 'triangle', 0.07);
+      audio.tone(880, 0.16, 'triangle', 0.07, 0.1);
+      toast('Prise', `${spec.name} · ${spec.weightVal.toFixed(2)} kg · ${spec.length.toFixed(2)} m`, 3000);
+      S.shake = Math.max(S.shake, 0.1);
+    }
+    S.fishCaught++;
+  }
+
+  function finishCatch() {
+    const giant = S.fishing.giant;
+    if (playerCatchFish) { scene.remove(playerCatchFish); playerCatchFish = null; }
+    playerCatchFishGiant = false;
+    S.fishing.active = false; S.fishing.phase = 'idle';
+    S.fishing.castResult = null; S.fishing.progress = 0; S.fishing.tension = 0;
+    playerBobber.visible = false;
+    playerFishLine.line.visible = false;
+    if (S.hasRod) setPlayerRodMount(false);
+    if (giant) toast('Pêche', 'Silure géant remis à l’eau ? Non — direction la glacière !', 2600);
+  }
+
+  function updateFishing(dt) {
+    const f = S.fishing;
+    if (!f.active) return;
+    if (!S.hasRod || currentVehicle || S.swimming || S.dead) { stopFishing(true); return; }
+    if (playerRod.parent !== player.human.parts.armR) setPlayerRodMount(true);
+    playerRod.visible = true;
+    playerBobber.visible = true;
+    playerFishLine.line.visible = true;
+    player.human.root.updateMatrixWorld(true);
+    playerRod.userData.tip.getWorldPosition(_fishingTip);
+    const fwdX = Math.sin(player.heading), fwdZ = -Math.cos(player.heading);
+
+    if (f.phase === 'cast') {
+      f.castT += dt;
+      const u = clamp(f.castT / f.castDur, 0, 1);
+      const sx = player.pos.x + fwdX * 0.55, sz = player.pos.z + fwdZ * 0.55;
+      const sy = player.pos.y + 1.75;
+      const e = u * u * (3 - 2 * u);
+      const bx = lerp(sx, f.targetX, e), bz = lerp(sz, f.targetZ, e);
+      const by = lerp(sy, WLEVEL + 0.03, u) + Math.sin(u * Math.PI) * 2.15;
+      f.bobX = bx; f.bobZ = bz; f.bobY = by;
+      playerBobber.position.set(bx, by, bz);
+      updateFishingLine(playerFishLine.geo, _fishingTip, playerBobber.position, lerp(0.25, 1.0, u), 0.02, time);
+      if (u >= 1) {
+        f.phase = 'wait'; f.timer = f.wait;
+        f.bobX = f.targetX; f.bobZ = f.targetZ; f.bobY = WLEVEL + 0.03;
+        audio.noise(0.18, 0.09, 420, 'bandpass', 0.8);
+        audio.tone(260, 0.09, 'sine', 0.04, 0, 140);
+      }
+    } else if (f.phase === 'wait') {
+      f.timer -= dt;
+      const bx = f.targetX + Math.sin(time * 0.7) * 0.12;
+      const bz = f.targetZ + Math.cos(time * 0.55) * 0.08;
+      const by = WLEVEL + 0.02 + Math.sin(time * 2.4) * 0.03;
+      f.bobX = bx; f.bobZ = bz; f.bobY = by;
+      playerBobber.position.set(bx, by, bz);
+      playerBobber.rotation.z = Math.sin(time * 1.9) * 0.1;
+      updateFishingLine(playerFishLine.geo, _fishingTip, playerBobber.position, 1.05, 0.05, time);
+      if (f.timer <= 0) {
+        f.phase = 'bite'; f.biteWindow = 1.9; f.timer = f.biteWindow;
+        f.castResult = rollCatch();
+        audio.tone(760, 0.09, 'triangle', 0.08);
+        audio.tone(1020, 0.09, 'triangle', 0.07, 0.1);
+        audio.tone(1280, 0.12, 'triangle', 0.07, 0.2);
+        toast('Pêche', 'Ça mord ! Appuyez sur E pour ferrer !', 2200);
+      }
+    } else if (f.phase === 'bite') {
+      f.timer -= dt;
+      const dip = -0.12 + Math.sin(time * 36) * 0.06;
+      f.bobX = f.targetX; f.bobZ = f.targetZ; f.bobY = WLEVEL + 0.02 + dip;
+      playerBobber.position.set(f.bobX, f.bobY, f.bobZ);
+      playerBobber.rotation.z = Math.sin(time * 28) * 0.25;
+      updateFishingLine(playerFishLine.geo, _fishingTip, playerBobber.position, 0.85, 0.1, time);
+      if (f.timer <= 0) {
+        f.phase = 'wait'; f.timer = 2.8 + Math.random() * 3.0; f.castResult = null;
+        toast('Pêche', 'Le poisson s’est échappé…', 1800);
+      }
+    } else if (f.phase === 'reel') {
+      f.fightT += dt;
+      f.reelHeld = keys.has('KeyE') || keys.has('KeyF') || touchFire ||
+        (lookPointer !== null && lookIsMouse && lookButton === 0);
+      const spec = f.castResult;
+      const giant = !!(spec && spec.giant);
+      const rate = giant ? 0.22 : 0.42;
+      if (f.reelHeld) {
+        f.progress = Math.min(1, f.progress + dt * rate);
+        f.tension = Math.min(1, f.tension + dt * 0.75);
+        f.reelHold += dt;
+        f.nibbleT -= dt;
+        if (f.nibbleT <= 0) {
+          f.nibbleT = 0.19;
+          audio.tone(340 + Math.sin(time * 20) * 90, 0.035, 'square', 0.025);
+        }
+      } else {
+        f.progress = Math.max(0, f.progress - dt * 0.14);
+        f.tension = Math.max(0, f.tension - dt * 1.1);
+      }
+      const pull = giant ? 0.65 : 0.35;
+      const side = Math.sin(f.fightT * (giant ? 5.2 : 7.5)) * pull * (1 - f.progress * 0.5);
+      const shoreX = player.pos.x + fwdX * 1.2;
+      const shoreZ = player.pos.z + fwdZ * 1.2;
+      const near = Math.pow(f.progress, 1.4);
+      const bx = lerp(f.targetX, shoreX, near) + side * 0.9;
+      const bz = lerp(f.targetZ, shoreZ, near) + Math.cos(f.fightT * 4.3) * 0.25;
+      const by = WLEVEL - 0.06 + Math.sin(time * 9) * 0.045 + (giant && f.progress > 0.7 ? (f.progress - 0.7) * 2.2 : 0);
+      f.bobX = bx; f.bobZ = bz; f.bobY = by;
+      playerBobber.position.set(bx, by, bz);
+      playerBobber.rotation.z = Math.sin(time * 16) * 0.18;
+      updateFishingLine(playerFishLine.geo, _fishingTip, playerBobber.position, lerp(0.65, 0.18, f.progress), 0.08, time);
+      if (f.progress >= 1) beginCatch();
+    } else if (f.phase === 'catch') {
+      f.catchTimer += dt;
+      const spec = f.castResult;
+      const u = clamp(f.catchTimer / 0.75, 0, 1);
+      const e = 1 - Math.pow(1 - u, 3);
+      const giant = !!(spec && spec.giant);
+      const holdY = player.pos.y + (giant ? 2.32 : 1.52);
+      const holdFwd = giant ? 0.12 : 0.5;
+      const hx = player.pos.x + fwdX * holdFwd;
+      const hz = player.pos.z + fwdZ * holdFwd;
+      if (playerCatchFish) {
+        const startY = WLEVEL - 0.1;
+        playerCatchFish.position.set(
+          lerp(f.targetX, hx, e),
+          lerp(startY, holdY, e) + Math.sin(u * Math.PI) * 1.35,
+          lerp(f.targetZ, hz, e),
+        );
+        playerCatchFish.rotation.set(0, -player.heading + Math.PI / 2 + Math.sin(time * 6) * 0.08 * e, Math.sin(time * 10) * 0.1 * e);
+        if (playerCatchFish.userData.tail) {
+          playerCatchFish.userData.tail.rotation.y = Math.sin(time * (giant ? 13 : 19)) * (giant ? 0.55 : 0.45);
+        }
+        playerBobber.position.set(lerp(f.targetX, hx, e), lerp(startY, holdY, e), lerp(f.targetZ, hz, e));
+        updateFishingLine(playerFishLine.geo, _fishingTip, playerBobber.position, 0.12, 0.02, time);
+      }
+      if (f.catchTimer >= 2.6) finishCatch();
+    }
+  }
+
+  function applyPlayerFishingPose(dt) {
+    const h = player.human;
+    const armR = h.parts.armR, armL = h.parts.armL, torso = h.parts.torsoGroup, head = h.parts.headGroup, rig = h.rig;
+    const f = S.fishing;
+    const k = Math.min(1, dt * 16);
+    let rx = 1.18, ry = 0.12, rz = 0.16;
+    let lx = 0.88, ly = -0.35, lz = -0.18;
+    let torsoY = 0, lean = -0.03, headX = 0.06;
+    let rodBend = 0.82;
+    if (f.phase === 'cast') {
+      const u = clamp(f.castT / f.castDur, 0, 1);
+      if (u < 0.4) {
+        const q = u / 0.4;
+        rx = lerp(1.18, 2.55, q); rz = lerp(0.16, 0.3, q);
+        lx = lerp(0.88, 1.4, q); ly = lerp(-0.35, -0.25, q); lz = lerp(-0.18, -0.1, q);
+        torsoY = lerp(0, -0.38, q); lean = lerp(-0.03, -0.14, q); rodBend = 0.9;
+      } else if (u < 0.76) {
+        const q = clamp((u - 0.4) / 0.36, 0, 1);
+        const e = q * q;
+        rx = lerp(2.55, 0.88, e); ry = lerp(0.05, 0.16, e); rz = lerp(0.3, 0.1, e);
+        lx = lerp(1.4, 0.85, e); ly = lerp(-0.25, -0.38, e); lz = lerp(-0.1, -0.2, e);
+        torsoY = lerp(-0.38, 0.34, e); lean = lerp(-0.14, -0.02, e); rodBend = lerp(0.92, 0.62, e);
+        headX = 0.02;
+      } else {
+        const q = clamp((u - 0.76) / 0.24, 0, 1);
+        rx = lerp(0.88, 1.18, q); torsoY = lerp(0.34, 0, q); rodBend = lerp(0.62, 0.82, q);
+        headX = 0.08;
+      }
+    } else if (f.phase === 'wait') {
+      rx = 1.18 + Math.sin(time * 1.8) * 0.025;
+      lx = 0.88 + Math.sin(time * 1.8 + 0.5) * 0.02;
+      headX = 0.1;
+    } else if (f.phase === 'bite') {
+      const jit = Math.sin(time * 34) * 0.06;
+      rx = 1.2 + jit; ry = 0.12 + jit * 0.4;
+      lx = 1.0 + Math.sin(time * 18) * 0.08;
+      torsoY = Math.sin(time * 26) * 0.05;
+      rodBend = 0.74 + Math.sin(time * 34) * 0.05;
+      headX = 0.12;
+    } else if (f.phase === 'reel') {
+      const crank = Math.sin(time * 15);
+      rx = 1.22 + Math.sin(time * 7.5) * 0.1 * (0.5 + f.tension);
+      ry = 0.14; rz = 0.16;
+      lx = 1.2 + crank * 0.32; ly = -0.42 + crank * 0.1; lz = -0.28;
+      torsoY = Math.sin(time * 7.5) * 0.11;
+      lean = -0.08 - f.progress * 0.05;
+      rodBend = 0.66 - f.progress * 0.1 + Math.sin(time * 12) * 0.04;
+      headX = 0.1;
+    } else if (f.phase === 'catch') {
+      const wob = Math.sin(time * 9) * 0.05;
+      if (f.giant) {
+        rx = 2.45 + wob; ry = 0.2; rz = 0.12;
+        lx = 2.45 - wob; ly = -0.2; lz = -0.12;
+        lean = -0.14 + Math.sin(time * 6) * 0.025;
+        torsoY = Math.sin(time * 6) * 0.06;
+        rodBend = 0.95; headX = 0.14;
+      } else {
+        const wob2 = Math.sin(time * 11) * 0.04;
+        rx = 1.86 + wob2; ry = 0.22; rz = 0.14;
+        lx = 1.74 - wob2; ly = -0.24; lz = -0.16;
+        lean = -0.07 + Math.sin(time * 8) * 0.02;
+        rodBend = 0.88; headX = 0.16;
+      }
+    }
+    armR.rotation.x += (rx - armR.rotation.x) * Math.min(1, dt * 22);
+    armR.rotation.y += (ry - armR.rotation.y) * k;
+    armR.rotation.z += (rz - armR.rotation.z) * k;
+    armL.rotation.x += (lx - armL.rotation.x) * k;
+    armL.rotation.y += (ly - armL.rotation.y) * k;
+    armL.rotation.z += (lz - armL.rotation.z) * k;
+    torso.rotation.y += (torsoY - torso.rotation.y) * k;
+    rig.rotation.x += (lean - rig.rotation.x) * k;
+    rig.rotation.z += (0 - rig.rotation.z) * k;
+    head.rotation.x += (headX - head.rotation.x) * k;
+    head.rotation.y += (0 - head.rotation.y) * k;
+    playerRod.rotation.x += (rodBend - playerRod.rotation.x) * Math.min(1, dt * 20);
+    playerRod.rotation.y += (0.08 - playerRod.rotation.y) * k;
+    playerRod.rotation.z += (0.12 - playerRod.rotation.z) * k;
+  }
+
+  // -------------------------------------------------------------------------
+  // Melee punch: used to knock a fishing rod out of an angler's hands.
+  // -------------------------------------------------------------------------
+  function startPunch() {
+    if (!canPlay() || currentVehicle || S.dead || S.swimming || S.overlayOpen) return false;
+    if (S.punchTimer > 0 || S.punchCooldown > 0) return false;
+    if (S.fishing.active) stopFishing(true);
+    if (S.eating) { S.eating = false; S.eatTimer = 0; S.eatBiteDone = false; S.eatBiteIndex = 0; }
+    S.punchTimer = S.punchDuration;
+    S.punchCooldown = 0.46;
+    S.punchHitDone = false;
+    S.punchTarget = null;
+    S.punchCombo = S.punchComboTimer > 0 ? S.punchCombo + 1 : 0;
+    S.punchComboTimer = 0.9;
+    audio.noise(0.12, 0.055, 780, 'bandpass', 0.9);
+    return true;
+  }
+
+  function resolvePunchHit() {
+    S.punchHitDone = true;
+    const fx = Math.sin(player.heading), fz = -Math.cos(player.heading);
+    let best = null, bestDist = 2.4, bestKind = null;
+    const test = (ent, kind) => {
+      const dx = ent.pos.x - player.pos.x, dz = ent.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > bestDist + 0.001) return;
+      if (dist > 0.05) {
+        const dot = (dx * fx + dz * fz) / dist;
+        if (dot < 0.1 && dist > 0.65) return;
+      }
+      best = ent; bestDist = dist; bestKind = kind;
+    };
+    for (const e of enemies) if (!e.dead) test(e, 'enemy');
+    for (const p of peds) if (!p.dead) test(p, 'ped');
+    if (!best) return;
+    S.punchTarget = best;
+    const dx = best.pos.x - player.pos.x, dz = best.pos.z - player.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const nx = dx / l, nz = dz / l;
+    const push = (ent, amount) => {
+      const tx = ent.pos.x + nx * amount, tz = ent.pos.z + nz * amount;
+      if (!world.isBlocked(tx, tz, 0.32)) { ent.pos.x = tx; ent.pos.z = tz; }
+      world.constrainToWalkable(ent.pos, 0.34);
+      world.resolveColliders(ent.pos, 0.34);
+      ent.pos.y = world.groundHeightAt(ent.pos.x, ent.pos.z);
+    };
+    if (bestKind === 'enemy') {
+      push(best, 0.55);
+      damageEnemy(best, 34 + Math.random() * 8);
+    } else {
+      push(best, 0.5);
+      damagePed(best, 34 + Math.random() * 6);
+      if (best.kind === 'angler') best.panic = Math.max(best.panic, 5.5);
+    }
+    S.shake = Math.max(S.shake, 0.24);
+    showHitMarker();
+    audio.hit();
+    audio.noise(0.07, 0.12, 900, 'bandpass', 1.0);
+    S.recoil = Math.max(S.recoil, 0.4);
+  }
+
+  function applyPlayerPunchPose(dt) {
+    if (S.punchTimer <= 0) return;
+    const h = player.human;
+    const armR = h.parts.armR, armL = h.parts.armL, torso = h.parts.torsoGroup, head = h.parts.headGroup, rig = h.rig;
+    const elapsed = S.punchDuration - S.punchTimer;
+    const k = Math.min(1, dt * 30);
+    let rx, ry, rz, torsY, lean, lx;
+    if (elapsed < 0.13) {
+      const q = elapsed / 0.13;
+      rx = lerp(1.1, 0.55, q); ry = 0.1; rz = 0.3;
+      torsY = lerp(0, -0.34, q); lean = -0.03; lx = 1.25;
+    } else if (elapsed < 0.27) {
+      const q = (elapsed - 0.13) / 0.14;
+      const e = 1 - Math.pow(1 - q, 3);
+      rx = lerp(0.55, 1.62, e); ry = lerp(0.1, 0.32, e); rz = lerp(0.3, -0.04, e);
+      torsY = lerp(-0.34, 0.46, e); lean = lerp(-0.03, -0.12, e); lx = 1.15;
+    } else {
+      const q = clamp((elapsed - 0.27) / (S.punchDuration - 0.27), 0, 1);
+      rx = lerp(1.62, 1.05, q); ry = lerp(0.32, 0.2, q); rz = lerp(-0.04, 0.2, q);
+      torsY = lerp(0.46, 0, q); lean = lerp(-0.12, -0.03, q);
+      lx = lerp(1.15, 0.2, q);
+    }
+    armR.rotation.x += (rx - armR.rotation.x) * k;
+    armR.rotation.y += (ry - armR.rotation.y) * k;
+    armR.rotation.z += (rz - armR.rotation.z) * k;
+    armL.rotation.x += (lx - armL.rotation.x) * k;
+    armL.rotation.y += (-0.3 - armL.rotation.y) * k;
+    armL.rotation.z += (-0.25 - armL.rotation.z) * k;
+    torso.rotation.y += (torsY - torso.rotation.y) * k;
+    rig.rotation.x += (lean - rig.rotation.x) * k;
+    head.rotation.x += (0.04 - head.rotation.x) * k;
+    head.rotation.y += (0 - head.rotation.y) * k;
+  }
+
+  function respawnAngler(p) {
+    p.dead = false; p.deadTime = 0; p.health = 60; p.panic = 0;
+    p.pos.set(p.spot.x, world.groundHeightAt(p.spot.x, p.spot.z), p.spot.z);
+    p.heading = p.spot.heading;
+    p.human.dead = false; p.human.deadTime = 0;
+    p.human.rig.rotation.set(0, 0, 0); p.human.rig.position.set(0, 0, 0);
+    p.human.root.position.copy(p.pos);
+    p.human.root.rotation.y = -p.heading;
+    const hasPickup = rodPickups.some((pk) => pk.owner === p && !pk.taken);
+    if (!p.rodTaken && !hasPickup) { p.hasRod = true; p.rod.visible = true; }
+  }
+
+  function poseAngler(p, dt) {
+    const h = p.human;
+    const armR = h.parts.armR, armL = h.parts.armL, head = h.parts.headGroup, rig = h.rig;
+    if (!p.hasRod) return;
+    const k = Math.min(1, dt * 10);
+    const bite = p.bitePulse > 0 ? Math.sin(time * 26) * 0.07 : 0;
+    armR.rotation.x += ((1.1 + bite) - armR.rotation.x) * k;
+    armR.rotation.y += (0.12 - armR.rotation.y) * k;
+    armR.rotation.z += (0.16 - armR.rotation.z) * k;
+    armL.rotation.x += (0.86 - armL.rotation.x) * k;
+    armL.rotation.y += (-0.35 - armL.rotation.y) * k;
+    armL.rotation.z += (-0.18 - armL.rotation.z) * k;
+    rig.rotation.x += (-0.025 - rig.rotation.x) * k;
+    head.rotation.x += (0.09 - head.rotation.x) * k;
+    head.rotation.y += (0 - head.rotation.y) * k;
+  }
+
+  function updateAnglerLine(p, dt) {
+    if (!p.hasRod || p.dead || p.panic > 0) {
+      p.line.line.visible = false;
+      p.bobber.visible = false;
+      return;
+    }
+    p.line.line.visible = true;
+    p.bobber.visible = true;
+    p.biteTimer -= dt;
+    if (p.biteTimer <= 0) {
+      p.biteTimer = 3.2 + Math.random() * 5.2;
+      p.bitePulse = 0.8;
+      audio.tone(540, 0.06, 'triangle', 0.018);
+    }
+    if (p.bitePulse > 0) p.bitePulse = Math.max(0, p.bitePulse - dt);
+    const dip = p.bitePulse > 0 ? Math.sin(p.bitePulse * 30) * 0.085 - 0.055 : 0;
+    const bx = p.bobBaseX + Math.sin(time * 0.55 + p.bitePhase) * 0.16;
+    const bz = p.bobBaseZ + Math.cos(time * 0.42 + p.bitePhase) * 0.1;
+    const by = WLEVEL + 0.025 + Math.sin(time * 2.1 + p.bitePhase) * 0.025 + dip;
+    p.bobber.position.set(bx, by, bz);
+    p.bobber.rotation.z = Math.sin(time * 1.8 + p.bitePhase) * 0.12;
+    p.human.root.updateMatrixWorld(true);
+    p.rod.userData.tip.getWorldPosition(_fishingTip);
+    updateFishingLine(p.line.geo, _fishingTip, p.bobber.position, 1.2, 0.06, time);
+  }
+
+  function updateAngler(p, dt) {
+    if (p.dead) {
+      p.line.line.visible = false;
+      p.bobber.visible = false;
+      animateHumanoid(p.human, { speed: 0, dt, time });
+      p.deadTime += dt;
+      if (p.deadTime > 18) respawnAngler(p);
+      return;
+    }
+    let speed = 0, running = false;
+    if (p.panic > 0) {
+      p.panic -= dt;
+      let dx = p.pos.x - player.pos.x, dz = p.pos.z - player.pos.z;
+      const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const nx = p.pos.x + dx * 3.3 * dt, nz = p.pos.z + dz * 3.3 * dt;
+      if (!world.isBlocked(nx, p.pos.z, 0.32)) p.pos.x = nx;
+      if (!world.isBlocked(p.pos.x, nz, 0.32)) p.pos.z = nz;
+      p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+      speed = 3.3; running = true;
+    } else {
+      const dx = p.spot.x - p.pos.x, dz = p.spot.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.12) {
+        const nx = dx / d, nz = dz / d;
+        const st = Math.min(d, 1.5 * dt);
+        p.pos.x += nx * st; p.pos.z += nz * st;
+        p.heading = lerpAngle(p.heading, Math.atan2(nx, -nz), Math.min(1, dt * 7));
+        speed = 1.5;
+      } else {
+        p.pos.x = p.spot.x; p.pos.z = p.spot.z;
+        p.heading = lerpAngle(p.heading, p.spot.heading, Math.min(1, dt * 5));
+      }
+    }
+    world.constrainToWalkable(p.pos, 0.34);
+    world.resolveColliders(p.pos, 0.34);
+    p.pos.y = world.groundHeightAt(p.pos.x, p.pos.z);
+    p.human.root.position.copy(p.pos);
+    p.human.root.rotation.y = -p.heading;
+    animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
+    poseAngler(p, dt);
+    updateAnglerLine(p, dt);
+  }
+
   for (let i = 0; i < PED_ROUTES.length; i++) spawnPed(i);
   spawnPed(0, 0.55); spawnPed(6, 0.4); spawnPed(4, 0.3);
   spawnCook();
+  spawnAnglers();
 
   // -------------------------------------------------------------------------
   // Hot-dog stand logic: stock, cooking, purchase, theft, chase, phone call
@@ -607,11 +1374,13 @@ function boot() {
       playerHotDogMesh.scale.setScalar(0.8);
       playerHotDogMesh.rotation.x = 0;
     }
-    if (!currentVehicle && !player.inVehicle) player.human.gun.visible = !S.hotdog;
+    if (!currentVehicle && !player.inVehicle) {
+      player.human.gun.visible = !S.hotdog && !S.fishing.active && S.punchTimer <= 0;
+    }
   }
 
   function applyPlayerHotdogPose(dt) {
-    if (!player.human || currentVehicle) return;
+    if (!player.human || currentVehicle || S.fishing.active || S.punchTimer > 0) return;
     const h = player.human;
     const armR = h.parts.armR, armL = h.parts.armL, head = h.parts.headGroup;
     const k = Math.min(1, dt * 13);
@@ -762,7 +1531,8 @@ function boot() {
 
   function segmentHitsCart(ax, az, bx, bz) {
     // Slab test against the cart footprint expanded by the cook's radius.
-    const minX = -12.77, maxX = -9.23, minZ = -48.62, maxZ = -46.58;
+    const minX = HOTDOG_POS.x - 1.77, maxX = HOTDOG_POS.x + 1.77;
+    const minZ = HOTDOG_POS.z - 1.02, maxZ = HOTDOG_POS.z + 1.02;
     let t0 = 0, t1 = 1;
     const dx = bx - ax, dz = bz - az;
     const clip = (p, q) => {
@@ -778,29 +1548,32 @@ function boot() {
 
   // Route the cook around the hot-dog cart instead of sliding against its back.
   function cookWaypoint(p, tx, tz) {
-    const leftX = -13.2, rightX = -8.8;
-    const sx = p.pos.x <= -11 ? leftX : rightX;
-    const behind = p.pos.z < -48.5;
-    const front = p.pos.z > -46.7;
-    const targetBehind = tz < -48.45;
-    const targetFront = tz > -46.55;
+    const cx = HOTDOG_POS.x, cz = HOTDOG_POS.z;
+    const leftX = cx - 2.2, rightX = cx + 2.2;
+    const sx = p.pos.x <= cx ? leftX : rightX;
+    const behind = p.pos.z < cz - 0.9;
+    const front = p.pos.z > cz + 0.9;
+    const targetBehind = tz < cz - 0.85;
+    const targetFront = tz > cz + 1.05;
+    const frontWayZ = cz + 1.7;
+    const backWayZ = cz - 1.45;
     if (behind && !targetBehind) {
       if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
-      return { x: sx, z: -45.9 };
+      return { x: sx, z: frontWayZ };
     }
     if (front && targetBehind) {
       if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
-      return { x: sx, z: -49.05 };
+      return { x: sx, z: backWayZ };
     }
     if (!behind && !front) {
       // Beside the cart: follow the side lane until clear of the front/back.
-      if (tz > -46.3 && p.pos.z < -46.3) {
+      if (!targetFront && tz > cz + 1.3 && p.pos.z < cz + 1.3) {
         if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
-        return { x: sx, z: -45.9 };
+        return { x: sx, z: frontWayZ };
       }
-      if (tz < -48.7 && p.pos.z > -48.7) {
+      if (!targetBehind && tz < cz - 1.1 && p.pos.z > cz - 1.1) {
         if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
-        return { x: sx, z: -49.05 };
+        return { x: sx, z: backWayZ };
       }
     }
     if (segmentHitsCart(p.pos.x, p.pos.z, tx, tz)) {
@@ -982,7 +1755,8 @@ function boot() {
         steam.mat.opacity = 0;
       }
     }
-    const showHeld = S.hotdog && !currentVehicle && !S.swimming && !S.dead && !player.inVehicle;
+    const showHeld = S.hotdog && !currentVehicle && !S.swimming && !S.dead && !player.inVehicle &&
+      !S.fishing.active && S.punchTimer <= 0 && !S.hotdogPending;
     if (playerHotDogMesh.visible !== showHeld) playerHotDogMesh.visible = showHeld;
   }
 
@@ -1279,7 +2053,12 @@ function boot() {
 
   function updatePeds(dt) {
     updateHotdogCart(dt);
+    updateRodPickups(dt);
     for (const p of peds) {
+      if (p.kind === 'angler') {
+        updateAngler(p, dt);
+        continue;
+      }
       if (p.kind === 'cook') {
         if (p.dead) {
           animateHumanoid(p.human, { speed: 0, dt, time });
@@ -1349,7 +2128,8 @@ function boot() {
 
   function damagePed(p, dmg) {
     if (p.dead) return;
-    p.health -= dmg; p.panic = 6;
+    if (p.kind === 'angler' && p.hasRod && !S.hasRod) dropAnglerRod(p);
+    p.health -= dmg; p.panic = Math.max(p.panic, 6);
     audio.hit();
     if (p.health <= 0) {
       p.dead = true; p.deadTime = 0; p.human.dead = true;
@@ -1640,6 +2420,8 @@ function boot() {
     }
     S.dead = true; S.deaths++; S.deathTimer = 2.9;
     S.swimming = false;
+    stopFishing(true);
+    S.punchTimer = 0; S.punchCooldown = 0; S.punchHitDone = false; S.punchTarget = null;
     S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
     resetHotdogSystem();
     player.inVehicle = false;
@@ -1670,7 +2452,10 @@ function boot() {
     player.health = 100; player.armor = 0; player.ammo = MAG_SIZE; player.reserve = Math.max(player.reserve, 48);
     player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
     S.swimming = false;
+    stopFishing(true);
+    S.punchTimer = 0; S.punchCooldown = 0; S.punchHitDone = false; S.punchTarget = null;
     S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
+    if (S.hasRod) setPlayerRodMount(false);
     resetHotdogSystem();
     player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
     releasePlayerFromVehicle();
@@ -1698,7 +2483,7 @@ function boot() {
   }
 
   function fireWeapon() {
-    if (S.dead || currentVehicle || S.reloading || S.shootTimer > 0 || S.overlayOpen) return;
+    if (S.dead || currentVehicle || S.reloading || S.shootTimer > 0 || S.overlayOpen || S.fishing.active) return;
     if (player.ammo <= 0) { audio.dryFire(); S.shootTimer = 0.3; startReload(); return; }
     player.ammo--; S.shots++; S.shootTimer = 0.165; S.recoil = 1; S.lastShotAt = time;
     S.shake = Math.max(S.shake, 0.05);
@@ -2130,6 +2915,36 @@ function boot() {
       S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
       return;
     }
+    // Fishing locks the player in place while casting / waiting / reeling.
+    // Moving or jumping cancels the line; punching is handled separately.
+    if (S.fishing.active) {
+      const wantsMove = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD') ||
+        keys.has('ArrowUp') || keys.has('ArrowDown') || keys.has('ArrowLeft') || keys.has('ArrowRight') ||
+        Math.abs(joy.x) + Math.abs(joy.y) > 0.25;
+      if (wantsMove || jumpQueued) {
+        jumpQueued = false;
+        stopFishing(true);
+      }
+    }
+    if (S.fishing.active) {
+      if (S.snatchSprint > 0) S.snatchSprint = Math.max(0, S.snatchSprint - dt);
+      updateFishing(dt);
+      updateHotdogOnFoot(dt);
+      player.sprinting = false;
+      player.heading = wrapAngle(player.heading);
+      player.human.root.position.copy(player.pos);
+      player.human.root.rotation.y = -player.heading;
+      animateHumanoid(player.human, {
+        speed: 0, running: false, aiming: false, grounded: true, vy: 0, dt, time, recoil: 0,
+      });
+      if (S.fishing.active) applyPlayerFishingPose(dt);
+      S.shootTimer = Math.max(0, S.shootTimer - dt);
+      S.recoil *= Math.max(0, 1 - dt * 12);
+      S.flash = Math.max(0, S.flash - dt * 1.8);
+      S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
+      return;
+    }
+
     let mx = 0, mz = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
@@ -2292,10 +3107,21 @@ function boot() {
     }
 
     S.shootTimer = Math.max(0, S.shootTimer - dt);
+    S.punchCooldown = Math.max(0, S.punchCooldown - dt);
+    if (S.punchComboTimer > 0) {
+      S.punchComboTimer -= dt;
+      if (S.punchComboTimer <= 0) S.punchCombo = 0;
+    }
+    if (S.punchTimer > 0) {
+      S.punchTimer = Math.max(0, S.punchTimer - dt);
+      const elapsed = S.punchDuration - S.punchTimer;
+      if (!S.punchHitDone && elapsed >= 0.16) resolvePunchHit();
+      if (S.punchTimer <= 0) { S.punchHitDone = false; S.punchTarget = null; }
+    }
     const mouseFire = lookPointer !== null && lookIsMouse && lookButton === 0 && lookMoved < 6;
     const wantFire = keys.has('KeyF') || touchFire || mouseFire;
     const aiming = aimHeld || wantFire || (time - S.lastShotAt < 0.9);
-    if (wantFire && S.shootTimer <= 0) fireWeapon();
+    if (wantFire && S.shootTimer <= 0 && S.punchTimer <= 0) fireWeapon();
     if (S.reloading) { S.reloadTimer -= dt; if (S.reloadTimer <= 0) finishReload(); }
 
     updateHotdogOnFoot(dt);
@@ -2306,6 +3132,7 @@ function boot() {
       grounded: player.grounded, vy: player.vy, dt, time, recoil: S.recoil,
     });
     applyPlayerHotdogPose(dt);
+    applyPlayerPunchPose(dt);
     S.recoil *= Math.max(0, 1 - dt * 12);
     S.flash = Math.max(0, S.flash - dt * 1.8);
     S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
@@ -2350,6 +3177,7 @@ function boot() {
 
   function enterVehicle(v) {
     if (!v || v === currentVehicle || !canPlay() || vehicleTransition) return;
+    if (S.fishing.active) stopFishing(true);
     clearInputs();
     // Interrupt eating / snatch wind-up when hopping into a car.
     if (S.eating) { S.eating = false; S.eatTimer = 0; S.eatBiteDone = false; }
@@ -2495,12 +3323,19 @@ function boot() {
   function interact() {
     if (!canPlay() || vehicleTransition) return;
     if (currentVehicle) { exitVehicle(); return; }
+    if (S.fishing.active) { interactFishing(); return; }
+    const pickup = !S.hasRod ? nearestRodPickup(2.4) : null;
+    if (pickup) { pickUpRod(pickup); return; }
     // stand de hot-dogs
     const dx = player.pos.x - HOTDOG_POS.x, dz = player.pos.z - HOTDOG_POS.z;
     if (Math.hypot(dx, dz) < 4.2) { interactHotDog(); return; }
     const v = S.nearVehicle || findNearestVehicle(4.2);
     if (S.hotdog && !S.hotdogPending && !v) { beginEatHotDog(); return; }
-    if (v) enterVehicle(v);
+    if (v) { enterVehicle(v); return; }
+    if (S.hasRod && !S.swimming) {
+      const castPt = findWaterCastPoint(11.2);
+      if (castPt) { startFishing(castPt); return; }
+    }
   }
 
   function buyHotDog(p) {
@@ -3034,7 +3869,19 @@ function boot() {
     if (!S.dead && !S.overlayOpen && !S.phoneOpen) {
       const dxh = player.pos.x - HOTDOG_POS.x, dzh = player.pos.z - HOTDOG_POS.z;
       const nearCart = Math.hypot(dxh, dzh) < 4.2;
-      if (nearCart && !inV) {
+      const nearPickup = (!inV && !S.hasRod) ? nearestRodPickup(2.4) : null;
+      const nearAngler = !inV ? peds.find((p) => p.kind === 'angler' && !p.dead && p.hasRod &&
+        Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) < 2.5) : null;
+      if (S.fishing.active) {
+        const f = S.fishing;
+        if (f.phase === 'cast') { prompt = 'Lancer la ligne…'; promptExtra = false; }
+        else if (f.phase === 'wait') { prompt = 'Attendre une touche (E pour retirer)'; promptExtra = false; }
+        else if (f.phase === 'bite') { prompt = 'Ça mord ! Ferrer le poisson'; promptExtra = true; }
+        else if (f.phase === 'reel') { prompt = `Rembobiner — ${Math.round(f.progress * 100)} %`; promptExtra = true; }
+        else if (f.phase === 'catch') { prompt = f.giant ? 'Silure géant !' : 'Prise !'; promptExtra = false; }
+      } else if (!inV && nearPickup) {
+        prompt = 'Ramasser la canne à pêche'; promptExtra = true;
+      } else if (nearCart && !inV) {
         const cook = findCook();
         const serving = S.hotdogPending || hotdogCart.serveTimer > 0;
         if (serving) {
@@ -3062,7 +3909,9 @@ function boot() {
         const nv = findNearestVehicle(4.2);
         S.nearVehicle = nv;
         if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
+        else if (S.hasRod && !S.swimming && findWaterCastPoint(11.2)) { prompt = 'Pêcher'; promptExtra = true; }
         else if (S.hotdog && !S.hotdogPending) { prompt = 'Manger le hot-dog'; promptExtra = true; }
+        else if (nearAngler) { prompt = 'Frapper le pêcheur avec V pour voler sa canne'; promptExtra = false; }
       } else if (currentVehicle && !vehicleTransition && Math.abs(currentVehicle.speed) < 2.5) {
         prompt = 'Exit vehicle';
         promptExtra = true;
@@ -3660,6 +4509,7 @@ function boot() {
     keys.add(e.code);
     if (e.repeat) return;
     if (e.code === 'KeyE') interact();
+    else if (e.code === 'KeyV') startPunch();
     else if (e.code === 'KeyQ') openPhone();
     else if (e.code === 'KeyT') toggleCarPart('trunk');
     else if (e.code === 'KeyG') toggleCarPart('hood');
@@ -3817,6 +4667,27 @@ function boot() {
     get sinkingVehicles() { return sinkingVehicles; },
     get copUnits() { return copUnits; },
     enterVehicle, exitVehicle, fireWeapon, addWanted, spawnCop, spawnEnemy, startMission,
+    punch: startPunch, startFishing, stopFishing, interactFishing, pickUpRod, setPlayerRodMount,
+    get rodPickups() { return rodPickups; },
+    giveRod() { S.hasRod = true; setPlayerRodMount(false); },
+    forceBite() {
+      if (!S.fishing.active) return false;
+      S.fishing.phase = 'bite'; S.fishing.biteWindow = 8; S.fishing.timer = 8;
+      S.fishing.castResult = rollCatch();
+      return S.fishing.castResult;
+    },
+    debugCatch(giant = false) {
+      if (!S.fishing.active) return false;
+      const spec = giant ? { name: GIANT_FISH.name, length: GIANT_FISH.length, color: GIANT_FISH.color, belly: GIANT_FISH.belly, top: GIANT_FISH.top, giant: true, weightVal: 42.5 } : rollCatch();
+      if (!giant) spec.giant = false;
+      S.fishing.castResult = spec;
+      S.fishing.phase = 'catch'; S.fishing.catchTimer = 0; S.fishing.giant = !!spec.giant; S.fishing.caught = true;
+      spawnCatchFish(spec);
+      if (spec.giant) { S.giantCaught++; toast('Prise légendaire', `${spec.name} ! ${spec.length.toFixed(2)} m · ${spec.weightVal.toFixed(1)} kg — SILURE GÉANT !`, 5200); }
+      else { toast('Prise', `${spec.name} · ${spec.weightVal.toFixed(2)} kg · ${spec.length.toFixed(2)} m`, 3000); }
+      S.fishCaught++;
+      return spec;
+    },
     completeMission, failMission, startGame, setPaused, togglePause,
     openPhone, closePhone, toggleCarPart, phone,
     get vehicleTransition() { return vehicleTransition; },

@@ -22,6 +22,8 @@ export const WORLD = {
   LAND_MAX_Z: 228,
   // Accessible waterfront district on the far side of Northwood Bridge.
   FAR: { minX: -132, maxX: 44, minZ: -412, maxZ: -270, y: 0.2 },
+  // Hot-dog cart moved inland, away from the fishing spot on the waterfront.
+  HOTDOG: { x: -11, z: -42.8 },
 };
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -1292,7 +1294,7 @@ export function createWorld(scene, renderer) {
   // hot dog stand (detailed)
   {
     const g = new THREE.Group();
-    g.position.set(-11, 0.12, -47.6);
+    g.position.set(WORLD.HOTDOG.x, 0.12, WORLD.HOTDOG.z);
     const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcbc, roughness: 0.35, metalness: 0.7 });
     const steelDark = new THREE.MeshStandardMaterial({ color: 0x8a8f92, roughness: 0.4, metalness: 0.8 });
     // main body
@@ -1354,7 +1356,10 @@ export function createWorld(scene, renderer) {
     propGroup.add(g);
     // Tight cart footprint so the cook can work behind it and customers can
     // reach the counter from the promenade side.
-    colliders.push({ minX: -12.45, maxX: -9.55, minZ: -48.3, maxZ: -46.9, label: 'cart' });
+    colliders.push({
+      minX: WORLD.HOTDOG.x - 1.45, maxX: WORLD.HOTDOG.x + 1.45,
+      minZ: WORLD.HOTDOG.z - 0.7, maxZ: WORLD.HOTDOG.z + 0.7, label: 'cart',
+    });
   }
 
   // a few seagulls

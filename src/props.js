@@ -43,6 +43,28 @@ const COLORS = {
   hat: 0xf6f2e8,
   hatShade: 0xd9d3c4,
   kerchief: 0xb33228,
+  rodBlank: 0x22262c,
+  rodBlankLight: 0x353b44,
+  cork: 0xb98a58,
+  corkDark: 0x8f673f,
+  reel: 0x7f878d,
+  reelDark: 0x454b50,
+  guide: 0xb9c0c4,
+  tipRed: 0xd9382b,
+  fishSilver: 0x93a8b6,
+  fishSilverLight: 0xd9e1e4,
+  fishBlue: 0x3d6f8e,
+  fishBlueLight: 0x82b5cc,
+  fishGreen: 0x4f7a4a,
+  fishGreenLight: 0xa8c07c,
+  fishGold: 0xd7a13a,
+  fishGoldLight: 0xf6d987,
+  fishGiant: 0x3b6e78,
+  fishGiantLight: 0x9bc7c6,
+  fishDark: 0x1d2428,
+  bucket: 0x6c7c84,
+  bucketDark: 0x3d474d,
+  water: 0x3f8796,
 };
 
 function bake(geo, pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1]) {
@@ -276,5 +298,144 @@ export function createPhoneMesh() {
   const screen = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.045, 0.004), SCREEN_MAT);
   screen.position.set(0, 0.044, -0.014);
   root.add(screen);
+  return root;
+}
+
+
+// ---------------------------------------------------------------------------
+// Fishing props: detailed rod, fish, and bait bucket.
+// ---------------------------------------------------------------------------
+
+/** Detailed fishing rod. Grip at y≈0, shaft extends toward -Y, tip anchor
+ *  exposed as root.userData.tip. Cork handle, reel seat, reel + crank, guides. */
+export function createFishingRod() {
+  const root = new THREE.Group();
+  const parts = [];
+
+  // Butt cap and cork grip.
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.CylinderGeometry(0.028, 0.032, 0.035, 10), [0, 0.18, 0]) });
+  parts.push({ color: COLORS.cork, geo: bake(new THREE.CylinderGeometry(0.031, 0.029, 0.24, 10), [0, 0.07, 0]) });
+  parts.push({ color: COLORS.corkDark, geo: bake(new THREE.CylinderGeometry(0.032, 0.032, 0.025, 10), [0, -0.04, 0]) });
+  // Winding checks either side of the reel seat.
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.CylinderGeometry(0.025, 0.027, 0.025, 8), [0, -0.075, 0]) });
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.CylinderGeometry(0.03, 0.027, 0.075, 8), [0, -0.155, 0]) });
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.CylinderGeometry(0.025, 0.023, 0.025, 8), [0, -0.2, 0]) });
+
+  // Tapered graphite blank (three sections).
+  parts.push({ color: COLORS.rodBlank, geo: bake(new THREE.CylinderGeometry(0.010, 0.02, 0.62, 8), [0, -0.51, 0]) });
+  parts.push({ color: COLORS.rodBlankLight, geo: bake(new THREE.CylinderGeometry(0.007, 0.010, 0.62, 8), [0, -1.13, 0]) });
+  parts.push({ color: COLORS.rodBlank, geo: bake(new THREE.CylinderGeometry(0.004, 0.007, 0.56, 8), [0, -1.72, 0]) });
+  // Red/white tip and a bright bite indicator bead.
+  parts.push({ color: COLORS.tipRed, geo: bake(new THREE.CylinderGeometry(0.004, 0.004, 0.06, 6), [0, -2.02, 0]) });
+  parts.push({ color: COLORS.hat, geo: bake(new THREE.SphereGeometry(0.007, 6, 5), [0, -2.055, 0]) });
+
+  // Spinning reel: mounting foot, body, spool and crank handle.
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.BoxGeometry(0.022, 0.085, 0.05), [0.018, -0.15, 0]) });
+  parts.push({ color: COLORS.reel, geo: bake(new THREE.CylinderGeometry(0.052, 0.058, 0.06, 12), [0.06, -0.155, 0], [0, 0, Math.PI / 2]) });
+  parts.push({ color: COLORS.reelDark, geo: bake(new THREE.CylinderGeometry(0.04, 0.046, 0.025, 12), [0.095, -0.155, 0], [0, 0, Math.PI / 2]) });
+  parts.push({ color: COLORS.guide, geo: bake(new THREE.BoxGeometry(0.012, 0.075, 0.014), [0.112, -0.195, 0.018], [0.2, 0, 0.1]) });
+  parts.push({ color: COLORS.guide, geo: bake(new THREE.SphereGeometry(0.016, 6, 5), [0.112, -0.232, 0.026]) });
+
+  // Line guides along the blank.
+  for (const gy of [-0.5, -0.88, -1.24, -1.58, -1.86]) {
+    const r = 0.02 - Math.abs(gy + 1.1) * 0.004;
+    parts.push({ color: COLORS.guide, geo: bake(new THREE.TorusGeometry(Math.max(0.009, r), 0.0035, 4, 10), [0, gy, -0.018], [Math.PI / 2, 0, 0]) });
+    parts.push({ color: COLORS.reelDark, geo: bake(new THREE.BoxGeometry(0.008, 0.016, 0.024), [0, gy, -0.007]) });
+  }
+
+  const mesh = buildMerged(parts, TOOL_MAT, true);
+  if (mesh) root.add(mesh);
+  const tip = new THREE.Object3D();
+  tip.position.set(0, -2.08, 0);
+  root.add(tip);
+  root.userData.tip = tip;
+  root.userData.baseScale = 1;
+  return root;
+}
+
+/** Procedural fish built from a body mesh + articulated tail group.
+ *  Local forward is -Z (head at -Z). Nominal length is 0.5 m at scale 1. */
+export function createFish(opts = {}) {
+  const {
+    length = 0.5, color = COLORS.fishSilver, belly = COLORS.fishSilverLight,
+    top = COLORS.fishBlue, giant = false,
+  } = opts;
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const parts = [];
+
+  // Main body + lighter belly.
+  parts.push({ color, geo: bake(new THREE.SphereGeometry(0.5, 16, 12), [0, 0, 0], [0, 0, 0], [0.2, 0.32, 0.55]) });
+  parts.push({ color: belly, geo: bake(new THREE.SphereGeometry(0.5, 14, 10), [0, -0.045, -0.015], [0, 0, 0], [0.165, 0.21, 0.48]) });
+  // Darker back stripe.
+  parts.push({ color: top, geo: bake(new THREE.SphereGeometry(0.5, 12, 8), [0, 0.075, 0.005], [0, 0, 0], [0.15, 0.16, 0.5]) });
+  // Head/cheek plates.
+  for (const sx of [-1, 1]) {
+    parts.push({ color: top, geo: bake(new THREE.SphereGeometry(0.5, 10, 8), [sx * 0.072, 0.018, -0.15], [0, 0, 0], [0.07, 0.2, 0.18]) });
+    // Gill arc.
+    parts.push({ color: COLORS.fishDark, geo: bake(new THREE.TorusGeometry(0.11, 0.007, 4, 12, Math.PI * 0.7), [sx * 0.086, -0.005, -0.1], [0, sx * Math.PI / 2, sx * -0.7], [1, 1, 0.55]) });
+    // Eyes: white + dark pupil.
+    parts.push({ color: COLORS.hat, geo: bake(new THREE.SphereGeometry(0.024, 8, 6), [sx * 0.083, 0.055, -0.205]) });
+    parts.push({ color: COLORS.fishDark, geo: bake(new THREE.SphereGeometry(0.013, 6, 5), [sx * 0.098, 0.057, -0.213]) });
+    // Pectoral fins.
+    parts.push({ color: top, geo: bake(new THREE.ConeGeometry(0.055, 0.13, 4), [sx * 0.09, -0.055, -0.06], [Math.PI / 2, 0, sx * 0.9], [0.25, 1, 1]) });
+  }
+  // Mouth.
+  parts.push({ color: COLORS.fishDark, geo: bake(new THREE.BoxGeometry(0.045, 0.016, 0.025), [0, -0.02, -0.265]) });
+  // Dorsal fin (two peaks).
+  parts.push({ color: top, geo: bake(new THREE.ConeGeometry(0.07, 0.16, 4), [0, 0.17, 0.015], [0, 0, 0], [0.22, 1, 1.5]) });
+  parts.push({ color: top, geo: bake(new THREE.ConeGeometry(0.045, 0.1, 4), [0, 0.13, 0.15], [0, 0, 0], [0.22, 1, 1.35]) });
+  // Ventral fin.
+  parts.push({ color: top, geo: bake(new THREE.ConeGeometry(0.045, 0.1, 4), [0, -0.145, 0.03], [Math.PI, 0, 0], [0.22, 1, 1.2]) });
+  // Scale shimmer along the flank.
+  for (let i = 0; i < 7; i++) {
+    const z = -0.12 + i * 0.055;
+    const w = 0.085 * Math.sin((i + 1.2) / 8 * Math.PI) + 0.01;
+    for (const sx of [-1, 1]) {
+      parts.push({ color: belly, geo: bake(new THREE.SphereGeometry(0.02, 6, 4), [sx * w, 0.012 + Math.sin(i * 1.7) * 0.02, z], [0, 0, 0], [0.4, 1, 1.1]) });
+    }
+  }
+
+  const bodyMesh = buildMerged(parts, PROP_MAT, true);
+  if (bodyMesh) body.add(bodyMesh);
+
+  // Articulated forked tail (wiggles while reeling / being held).
+  const tail = new THREE.Group();
+  tail.position.set(0, 0, 0.245);
+  const tailParts = [];
+  for (const sy of [-1, 1]) {
+    tailParts.push({
+      color: top,
+      geo: bake(new THREE.ConeGeometry(0.085, 0.22, 4), [0, sy * 0.045, 0.09], [Math.PI / 2, 0, sy * 0.42], [0.2, 1, 1]),
+    });
+  }
+  tailParts.push({ color, geo: bake(new THREE.CylinderGeometry(0.045, 0.075, 0.12, 8), [0, 0, 0.03], [Math.PI / 2, 0, 0], [0.55, 1, 0.8]) });
+  const tailMesh = buildMerged(tailParts, PROP_MAT, true);
+  if (tailMesh) tail.add(tailMesh);
+  root.add(tail);
+
+  const sc = length / 0.5;
+  root.scale.setScalar(sc);
+  root.userData.baseScale = sc;
+  root.userData.tail = tail;
+  root.userData.giant = giant;
+  return root;
+}
+
+/** Metal bait bucket with handle, water surface and a spare catch poking out. */
+export function createBucket() {
+  const root = new THREE.Group();
+  const parts = [];
+  parts.push({ color: COLORS.bucket, geo: bake(new THREE.CylinderGeometry(0.21, 0.17, 0.38, 14, 1, true), [0, 0.19, 0]) });
+  parts.push({ color: COLORS.bucketDark, geo: bake(new THREE.CylinderGeometry(0.17, 0.17, 0.025, 14), [0, 0.012, 0]) });
+  parts.push({ color: COLORS.bucket, geo: bake(new THREE.TorusGeometry(0.21, 0.018, 6, 16), [0, 0.38, 0], [Math.PI / 2, 0, 0]) });
+  parts.push({ color: COLORS.bucketDark, geo: bake(new THREE.TorusGeometry(0.195, 0.008, 5, 14, Math.PI * 1.2), [0, 0.37, 0], [Math.PI / 2, 0.2, 0.35]) });
+  parts.push({ color: COLORS.water, geo: bake(new THREE.CylinderGeometry(0.185, 0.185, 0.015, 14), [0, 0.31, 0]) });
+  // A small fish tail sticking out of the bucket.
+  parts.push({ color: COLORS.fishSilver, geo: bake(new THREE.ConeGeometry(0.07, 0.22, 4), [0.04, 0.44, 0.01], [0.35, 0.4, -0.25], [0.22, 1, 1.5]) });
+  parts.push({ color: COLORS.fishBlue, geo: bake(new THREE.ConeGeometry(0.03, 0.1, 4), [0.055, 0.55, 0.02], [0.35, 0.4, -0.4], [0.22, 1, 1]) });
+  const mesh = buildMerged(parts, TOOL_MAT, true);
+  if (mesh) root.add(mesh);
   return root;
 }
