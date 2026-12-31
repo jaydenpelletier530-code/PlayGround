@@ -2781,9 +2781,11 @@ function boot() {
     S.throttleSmoothed += (throttle - S.throttleSmoothed) * Math.min(1, dt * 8);
     stepVehicle(v, dt, { throttle, steer, handbrake }, world);
     // Driving off the waterfront edge into the sea: the car sinks and the
-    // driver is ejected automatically (bridges are above the water line).
+    // driver is ejected automatically. The bridge deck crosses the water
+    // bounds too, even where it sits close to sea level, so never sink there.
+    const onBridgeDeck = !!world.onBridge(v.pos.x, v.pos.z);
     const vWater = world.waterInfoAt(v.pos.x, v.pos.z);
-    if (vWater.inWater && v.pos.y < WLEVEL + 0.8) {
+    if (!onBridgeDeck && vWater.inWater && v.pos.y < WLEVEL + 0.8) {
       beginVehicleSinking(v);
       return;
     }
