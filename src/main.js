@@ -31,8 +31,7 @@ const SPAWN = { x: -30, z: -34, heading: 0 };
 const TAXI_SPOT = { x: 3.0, z: -34, heading: 0 };
 const HOTDOG_POS = { x: -11, z: -47.6 };
 const HOTDOG_COST = 25;
-const WATER_LEVEL = -0.42;
-const WATER_ZONE = { minX: -220, maxX: 220, minZ: -760, maxZ: 60 }; // plan d'eau exposé autour de la carte
+
 const GARAGE = { x: 148, z: 77.2 };
 const LOT = { x: 40.5, z: -13 };
 const BOARDWALK_MEET = { x: -30, z: -40 };
@@ -90,7 +89,7 @@ function boot() {
   // Renderer / scene / camera / world
   // -------------------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -125,7 +124,6 @@ function boot() {
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
     throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
     hotdog: false, hotdogTimer: 0, hotdogPhase: 'none',
-    inWater: false, swimTimer: 0,
   };
   const mission = { active: false, state: {}, t: 0 };
   let cameraYaw = 0;
@@ -1230,54 +1228,8 @@ function boot() {
 
     const gy = world.groundHeightAt(player.pos.x, player.pos.z);
 
-    // --- eau : marcher dans l'eau (pieds au sol) + animation de nage ---
-    const inWaterZone = player.pos.x >= WATER_ZONE.minX && player.pos.x <= WATER_ZONE.maxX
-                        && player.pos.z >= WATER_ZONE.minZ && player.pos.z <= WATER_ZONE.maxZ;
-    const inWater = inWaterZone && gy <= WATER_LEVEL + 0.2 && !currentVehicle;
-    if (inWater && !S.inWater) {
-      S.inWater = true; S.swimTimer = 0; S.hotdogTimer = 0; S.dive = 1.0;
-    }
-    if (S.inWater && !inWater) S.inWater = false;
-    if (S.inWater) {
-      S.swimTimer += dt;
-      // marcher normalement : la gravité ci-dessous ramène le joueur sur le sol (fond de l'eau)
-      player.grounded = true;
-      player.vy = 0;
-      // vitesse de marche un peu plus lente dans l'eau
-      const waterSpeed = speed * 0.6;
-      const h = player.human;
-      if (moving) {
-        player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 8));
-        const sp = waterSpeed * Math.min(1, mag);
-        player.pos.x += (moveX / (mag || 1)) * sp * dt;
-        player.pos.z += (moveZ / (mag || 1)) * sp * dt;
-        player.stepPhase += sp * dt;
-        const stride = player.sprinting ? 2.7 : 2.1;
-        if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
-        // animation de nage : bras qui brassent l'eau
-        const phase = S.swimTimer * 7;
-        h.parts.armR.rotation.x += ((Math.sin(phase) * 1.5) - h.parts.armR.rotation.x) * 0.3;
-        h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.5) - h.parts.armL.rotation.x) * 0.3;
-        h.rig.rotation.x = -0.15 + Math.sin(S.swimTimer * 3) * 0.04;
-        // plongée au premier pas dans l'eau
-        if (S.dive && S.dive > 0) {
-          S.dive = Math.max(0, S.dive - dt * 2);
-          h.parts.armR.rotation.x = -1.6;
-          h.parts.armL.rotation.x = -1.6;
-          h.rig.rotation.x = -1.0;
-        }
-      } else {
-        h.parts.armR.rotation.x += ((0.0) - h.parts.armR.rotation.x) * 0.2;
-        h.parts.armL.rotation.x += ((0.0) - h.parts.armL.rotation.x) * 0.2;
-        h.rig.rotation.x += ((0.0) - h.rig.rotation.x) * 0.2;
-      }
-      player.human.root.position.copy(player.pos);
-      player.human.root.rotation.y = -player.heading;
-      S.shootTimer = Math.max(0, S.shootTimer - dt);
-      // on saute le reste de la gravité pour rester sur le sol de l'eau
-      return;
-    }
-
+    // Marche normale partout (terre, plage, eau) : la gravité et le sol
+    // gèrent la hauteur, donc les pieds restent toujours au sol.
     if (jumpQueued && player.grounded) { player.vy = 6.6; player.grounded = false; audio.footstep(true); }
     jumpQueued = false;
     if (!player.grounded) {
@@ -2429,7 +2381,7 @@ function boot() {
 
   function onResize() {
     const w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();

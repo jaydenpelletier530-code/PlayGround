@@ -395,10 +395,10 @@ export function createWorld(scene, renderer) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   };
-  const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 96, 96), {
+  const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 48, 48), {
     shader: waterShader,
-    textureWidth: 768,
-    textureHeight: 432,
+    textureWidth: 512,
+    textureHeight: 288,
     clipBias: 0.003,
     multisample: 0,
   });
@@ -1834,6 +1834,9 @@ export function createWorld(scene, renderer) {
 
   // Surface du plan d'eau (niveau de la mer).
   const WATER_LEVEL = -0.42;
+  // Fond marin : un peu sous la surface pour que le joueur ait de l'eau
+  // jusqu'aux genoux au lieu de marcher sur la surface.
+  const WATER_FLOOR = -0.99;
   // Au-delà de cette Z, on est hors de la plage / sur le pont : c'est l'eau.
   const WATER_EDGE_Z = -55.5;
 
@@ -1845,7 +1848,11 @@ export function createWorld(scene, renderer) {
         return nb.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
       }
       if (z < WORLD.FAR.maxZ) return WORLD.FAR.y;
-      if (z < WATER_EDGE_Z) return WATER_LEVEL;
+      if (z < WATER_EDGE_Z) {
+        // plage qui descend doucement dans l'eau puis fond plat
+        const t = Math.min(1, (WATER_EDGE_Z - z) / 4);
+        return 0.04 + (WATER_FLOOR - 0.04) * t;
+      }
     }
     if (x >= WORLD.PROM_X0 - 0.3 && x <= WORLD.PROM_X1 + 0.3 && z >= WORLD.PROM_Z0 - 0.3 && z <= WORLD.PROM_Z1 + 0.3) return 0.12;
     return 0.04;
