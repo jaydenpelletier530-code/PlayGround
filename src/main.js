@@ -4744,6 +4744,17 @@ function boot() {
       : `Édition du jour ${day + 1}. Une journée relativement calme sur le waterfront. Les habitants ont toutefois signalé une présence inhabituelle près des quais — notre équipe poursuit ses vérifications.`;
 
     S.libertyArticles.unshift({ day, title: `Liberty News — Jour ${day + 1}`, from: 'Liberty News', time: day === S.libertyDay ? 'TODAY' : `J${day + 1}`, badge: day === S.libertyDay ? 'NEW' : 'READ', body });
+
+    const headline = a.missionsDone ? `${a.missionsDone} MISSION${a.missionsDone === 1 ? '' : 'S'} ACCOMPLIE${a.missionsDone === 1 ? '' : 'S'}`
+      : a.hotdogsStolen ? 'VOL AU STAND DE HOT-DOGS'
+      : a.hotdogsBought ? 'HOT-DOGS EN VOGUE'
+      : a.hotdogsEaten ? 'LE REPAS DU JOUR'
+      : a.giantCaught ? 'SILURE GÉANT PÊCHÉ'
+      : a.fishCaught ? 'ACTIVITÉ AU QUAI'
+      : a.shots ? 'COUPS DE FEU EN VILLE'
+      : a.deaths ? 'DRAME SUR LE WATERFRONT'
+      : 'JOURNÉE CALME AU QUAI';
+    world.setLibertyNews(headline, `ÉDITION DU JOUR ${day + 1}`);
   }
 
   function updateLibertyNews() {

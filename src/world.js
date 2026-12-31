@@ -95,6 +95,7 @@ function makeSideCurve(samples, offset, yAdd = 0, u0 = 0, u1 = 1) {
 export function createWorld(scene, renderer) {
   const colliders = [];
   const animated = [];
+  let setLibertyNews = () => {};
   const rng = mulberry32(20260417);
 
   scene.fog = new THREE.Fog(0xcdd4cf, 130, 560);
@@ -1274,6 +1275,29 @@ export function createWorld(scene, renderer) {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.18, 2.6), new THREE.MeshStandardMaterial({ color: 0x1d3329, roughness: 0.8 }));
     roof.position.y = 2.64; roof.castShadow = true; g.add(roof);
     const signTex = makeSignTexture('LIBERTY NEWS', { bg: '#163126', fg: '#f2dfb2', accent: '#c8442c', border: '#d7b46a', w: 512, h: 128 });
+    setLibertyNews = (headline, edition) => {
+      const canvas = signTex.image;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#163126';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = '#d7b46a';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, canvas.width - 12, canvas.height - 12);
+      ctx.fillStyle = '#c8442c';
+      ctx.fillRect(14, 14, canvas.width - 28, 6);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f2dfb2';
+      ctx.font = 'bold 22px Arial, sans-serif';
+      ctx.fillText('LIBERTY NEWS', canvas.width / 2, 36, canvas.width - 36);
+      ctx.font = 'bold 30px Arial, sans-serif';
+      ctx.fillText(headline, canvas.width / 2, 78, canvas.width - 34);
+      ctx.fillStyle = '#e8b866';
+      ctx.font = 'bold 16px Arial, sans-serif';
+      ctx.fillText(edition, canvas.width / 2, 109, canvas.width - 34);
+      signTex.needsUpdate = true;
+    };
+    setLibertyNews('JOURNÉE CALME', 'ÉDITION DU JOUR 1');
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.62), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
     sign.position.set(0, 2.95, 0.0); g.add(sign);
     const sign2 = sign.clone(); sign2.rotation.y = Math.PI; sign2.position.z = 0; g.add(sign2);
@@ -2158,7 +2182,7 @@ export function createWorld(scene, renderer) {
   return {
     colliders, roadSamples, bridgeSamples, trafficSamples, sampleTrafficAt, groundHeightAt, nearestBridge, onBridge,
     constrainToWalkable, resolveColliders, isBlocked, update, sun, sunOffset, checkerTex, stoneMat, stonePlainMat, ironMat,
-    makeSignTexture, makeTransparentTextTexture, darkSteelMat, water,
+    makeSignTexture, makeTransparentTextTexture, setLibertyNews, darkSteelMat, water,
     WATER_LEVEL, WATER_BOUNDS, seabedHeightAt, waterInfoAt, clampToWater, setUnderwater,
     get underwater() { return underwater; },
   };
