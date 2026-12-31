@@ -582,6 +582,7 @@ button.ghost:hover { background: rgba(242, 232, 213, 0.08); }
 @media (hover: none), (pointer: coarse), (max-width: 820px) {
   #touch-controls:not(.hidden) { display: block; }
 }
+html.has-touch #touch-controls:not(.hidden) { display: block; }
 
 /* ========================= RESPONSIVE ========================= */
 @media (max-width: 1180px) {

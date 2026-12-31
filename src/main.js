@@ -55,6 +55,11 @@ try {
 }
 
 function boot() {
+  // Affiche toujours les contrôles tactiles sur les appareils à écran tactile,
+  // même si le navigateur annonce un pointeur "fin" (mode bureau mobile, etc.).
+  if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+    document.documentElement.classList.add('has-touch');
+  }
   const el = {
     canvas: $('game-canvas'), hud: $('hud'),
     missionKicker: $('mission-kicker-text'), missionTitle: $('mission-title'), missionObjective: $('mission-objective'),
@@ -2312,34 +2317,98 @@ function boot() {
   // -------------------------------------------------------------------------
   // Input: keyboard / mouse / touch
   // -------------------------------------------------------------------------
-  function bindHoldButton(btn, down, up) {
+  // Boutons tactiles : gère Pointer Events ET Touch Events (anciens navigateurs
+  // mobiles), sans capture fragile, plus un temps de maintien minimum pour
+  // qu'un appui rapide soit toujours pris en compte même à bas framerate.
+  function bindHoldButton(btn, down, up, minHold = 0) {
     if (!btn) return;
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); e.stopPropagation();
+    let held = false, activePointer = null, downAt = 0, releaseTimer = null, suppressClickUntil = 0;
+    const start = (e) => {
       if (!canPlay()) return;
-      try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      suppressClickUntil = performance.now() + 600;
+      if (releaseTimer) {
+        // Ré-appui pendant le délai de relâchement : on prolonge l'appui.
+        clearTimeout(releaseTimer); releaseTimer = null;
+        held = true; downAt = performance.now();
+        btn.classList.add('active');
+        return;
+      }
+      held = true; downAt = performance.now();
       btn.classList.add('active');
       down(e);
+    };
+    const stop = () => {
+      if (!held) return;
+      held = false;
+      suppressClickUntil = performance.now() + 600;
+      btn.classList.remove('active');
+      const finish = () => { releaseTimer = null; if (up) up(); };
+      const remain = minHold - (performance.now() - downAt);
+      if (remain > 0) {
+        if (releaseTimer) clearTimeout(releaseTimer);
+        releaseTimer = setTimeout(finish, remain);
+      } else {
+        finish();
+      }
+    };
+
+    if (window.PointerEvent) {
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        activePointer = e.pointerId;
+        try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        start(e);
+      });
+      const endPointer = (e) => {
+        if (activePointer === null || e.pointerId !== activePointer) return;
+        activePointer = null;
+        stop();
+      };
+      btn.addEventListener('pointerup', endPointer);
+      btn.addEventListener('pointercancel', endPointer);
+      // Filet de sécurité si l'événement de fin est perdu (changement d'onglet, etc.).
+      window.addEventListener('pointerup', endPointer);
+      window.addEventListener('pointercancel', endPointer);
+    } else {
+      btn.addEventListener('touchstart', (e) => {
+        e.preventDefault(); e.stopPropagation(); start(e);
+      }, { passive: false });
+      const endTouch = (e) => { e.preventDefault(); stop(); };
+      btn.addEventListener('touchend', endTouch, { passive: false });
+      btn.addEventListener('touchcancel', endTouch, { passive: false });
+      btn.addEventListener('mousedown', (e) => { e.preventDefault(); start(e); });
+      window.addEventListener('mouseup', () => { if (held) stop(); });
+    }
+    // Filet de sécurité : si le navigateur ne délivre que des événements click
+    // (WebView limitée, accessibilité...), un appui déclenche une courte action.
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (performance.now() < suppressClickUntil || !canPlay()) return;
+      suppressClickUntil = performance.now() + 600;
+      btn.classList.add('active');
+      down(e);
+      const dur = minHold || 120;
+      setTimeout(() => { btn.classList.remove('active'); if (up) up(); }, dur);
     });
-    const end = () => { btn.classList.remove('active'); if (up) up(); };
-    btn.addEventListener('pointerup', end);
-    btn.addEventListener('pointercancel', end);
-    btn.addEventListener('lostpointercapture', end);
+    // Empêche le menu contextuel / la sélection lors d'un appui long.
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   // Boutons directionnels mobiles (marche, nage, conduite).
-  bindHoldButton(el.moveUp, () => { pad.up = true; syncPadJoy(); }, () => { pad.up = false; syncPadJoy(); });
-  bindHoldButton(el.moveDown, () => { pad.down = true; syncPadJoy(); }, () => { pad.down = false; syncPadJoy(); });
-  bindHoldButton(el.moveLeft, () => { pad.left = true; syncPadJoy(); }, () => { pad.left = false; syncPadJoy(); });
-  bindHoldButton(el.moveRight, () => { pad.right = true; syncPadJoy(); }, () => { pad.right = false; syncPadJoy(); });
+  const MOVE_HOLD_MS = 240;
+  bindHoldButton(el.moveUp, () => { pad.up = true; syncPadJoy(); }, () => { pad.up = false; syncPadJoy(); }, MOVE_HOLD_MS);
+  bindHoldButton(el.moveDown, () => { pad.down = true; syncPadJoy(); }, () => { pad.down = false; syncPadJoy(); }, MOVE_HOLD_MS);
+  bindHoldButton(el.moveLeft, () => { pad.left = true; syncPadJoy(); }, () => { pad.left = false; syncPadJoy(); }, MOVE_HOLD_MS);
+  bindHoldButton(el.moveRight, () => { pad.right = true; syncPadJoy(); }, () => { pad.right = false; syncPadJoy(); }, MOVE_HOLD_MS);
   bindHoldButton(el.btnFire, () => {
     if (currentVehicle) audio.horn();
     else if (S.swimming) touchDive = true;
     else touchFire = true;
-  }, () => { touchFire = false; touchDive = false; });
+  }, () => { touchFire = false; touchDive = false; }, 160);
   bindHoldButton(el.btnJump, () => {
     touchJump = true;
     if (!currentVehicle && !S.swimming) jumpQueued = true;
-  }, () => { touchJump = false; });
+  }, () => { touchJump = false; }, 200);
   bindHoldButton(el.btnEnter, () => interact(), null);
   bindHoldButton(el.btnPhone, () => openPhone(), null);
 
