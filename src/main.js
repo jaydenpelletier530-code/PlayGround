@@ -1229,6 +1229,49 @@ function boot() {
     }
 
     const gy = world.groundHeightAt(player.pos.x, player.pos.z);
+
+    // --- eau : plongée, flottaison et nage (prioritaire sur la gravité) ---
+    const inWaterZone = player.pos.x >= WATER_ZONE.minX && player.pos.x <= WATER_ZONE.maxX
+                        && player.pos.z >= WATER_ZONE.minZ && player.pos.z <= WATER_ZONE.maxZ;
+    const inWaterGround = gy <= WATER_LEVEL + 0.2;
+    if (inWaterZone && inWaterGround && !currentVehicle) {
+      if (!S.inWater) {
+        S.inWater = true; S.swimTimer = 0; player.vy = 0; player.grounded = false;
+        S.hotdogTimer = 0;
+        S.dive = 1.0;
+      }
+      S.swimTimer += dt;
+      const swimSpeed = 1.5;
+      player.pos.x += moveX * swimSpeed * dt;
+      player.pos.z += moveZ * swimSpeed * dt;
+      player.pos.y = WATER_LEVEL + 0.3 + Math.sin(S.swimTimer * 5) * 0.07;
+      if (Math.hypot(moveX, moveZ) > 0.01) {
+        player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 8));
+      }
+      player.human.root.position.copy(player.pos);
+      player.human.root.rotation.y = -player.heading;
+      const h = player.human;
+      const phase = S.swimTimer * 6;
+      h.parts.armR.rotation.x += ((Math.sin(phase) * 1.4) - h.parts.armR.rotation.x) * 0.25;
+      h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.4) - h.parts.armL.rotation.x) * 0.25;
+      h.rig.rotation.x = -0.25 + Math.sin(S.swimTimer * 3) * 0.05;
+      // animation de plongée au moment d'entrer dans l'eau
+      if (S.dive && S.dive > 0) {
+        S.dive = Math.max(0, S.dive - dt * 2);
+        h.parts.armR.rotation.x = -1.5;
+        h.parts.armL.rotation.x = -1.5;
+        h.rig.rotation.x = -0.9;
+      }
+      if (moving) {
+        player.stepPhase += speed * Math.min(1, mag) * dt;
+        const stride = player.sprinting ? 2.7 : 2.1;
+        if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }
+      }
+      S.shootTimer = Math.max(0, S.shootTimer - dt);
+      return;
+    }
+    if (S.inWater) { S.inWater = false; }
+
     if (jumpQueued && player.grounded) { player.vy = 6.6; player.grounded = false; audio.footstep(true); }
     jumpQueued = false;
     if (!player.grounded) {
@@ -1241,44 +1284,7 @@ function boot() {
       player.pos.y += (gy - player.pos.y) * Math.min(1, dt * 20);
     }
 
-    // --- eau : plongée, flottaison et nage ---
-    const inWaterZone = player.pos.x >= WATER_ZONE.minX && player.pos.x <= WATER_ZONE.maxX
-                        && player.pos.z >= WATER_ZONE.minZ && player.pos.z <= WATER_ZONE.maxZ;
-    const touchingWater = player.pos.y <= WATER_LEVEL + 0.55;
-    if (inWaterZone && touchingWater && !currentVehicle) {
-      if (!S.inWater) {
-        S.inWater = true; S.swimTimer = 0; player.vy = 0; player.grounded = false;
-        S.hotdogTimer = 0;
-        // animation de plongée (bras en l'air puis entrée)
-        S.dive = 1.0;
-      }
-      S.swimTimer += dt;
-      // nage lente en surface
-      const swimSpeed = 1.5;
-      player.pos.x += moveX * swimSpeed * dt;
-      player.pos.z += moveZ * swimSpeed * dt;
-      player.pos.y = WATER_LEVEL + 0.3 + Math.sin(S.swimTimer * 5) * 0.07;
-      player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 8));
-      player.human.root.position.copy(player.pos);
-      player.human.root.rotation.y = -player.heading;
-      // animation de nage : bras qui alternent
-      const h = player.human;
-      const phase = S.swimTimer * 6;
-      h.parts.armR.rotation.x += ((Math.sin(phase) * 1.4) - h.parts.armR.rotation.x) * 0.25;
-      h.parts.armL.rotation.x += ((Math.sin(phase + 3.14) * 1.4) - h.parts.armL.rotation.x) * 0.25;
-      h.rig.rotation.x = -0.25 + Math.sin(S.swimTimer * 3) * 0.05;
-    } else {
-      if (S.inWater) { S.inWater = false; S.dive = 0; }
-      if (S.dive && S.dive > 0) {
-        S.dive = Math.max(0, S.dive - dt * 2);
-        const h = player.human;
-        h.parts.armR.rotation.x += ((-1.5) - h.parts.armR.rotation.x) * 0.3;
-        h.parts.armL.rotation.x += ((-1.5) - h.parts.armL.rotation.x) * 0.3;
-        h.rig.rotation.x = -0.9;
-      }
-    }
-
-    if (moving && player.grounded && !S.inWater) {
+    if (moving && player.grounded) {
       player.stepPhase += speed * Math.min(1, mag) * dt;
       const stride = player.sprinting ? 2.7 : 2.1;
       if (player.stepPhase > stride) { player.stepPhase = 0; audio.footstep(player.sprinting); }

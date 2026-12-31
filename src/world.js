@@ -1832,6 +1832,11 @@ export function createWorld(scene, renderer) {
     return nb;
   }
 
+  // Surface du plan d'eau (niveau de la mer).
+  const WATER_LEVEL = -0.42;
+  // Au-delà de cette Z, on est hors de la plage / sur le pont : c'est l'eau.
+  const WATER_EDGE_Z = -55.5;
+
   function groundHeightAt(x, z) {
     if (z < -46) {
       const nb = bridgeY(x, z);
@@ -1840,6 +1845,7 @@ export function createWorld(scene, renderer) {
         return nb.y + (Math.abs(nb.lateral) > 5.72 ? 0.12 : 0);
       }
       if (z < WORLD.FAR.maxZ) return WORLD.FAR.y;
+      if (z < WATER_EDGE_Z) return WATER_LEVEL;
     }
     if (x >= WORLD.PROM_X0 - 0.3 && x <= WORLD.PROM_X1 + 0.3 && z >= WORLD.PROM_Z0 - 0.3 && z <= WORLD.PROM_Z1 + 0.3) return 0.12;
     return 0.04;
@@ -1888,7 +1894,8 @@ export function createWorld(scene, renderer) {
       }
       return hit;
     }
-    // west boundary (water)
+    // west / south boundary (water) — keep the side edges, but allow entering
+    // the water so the player can walk into the shallows and swim.
     if (pos.x < WORLD.LAND_MIN_X + radius) {
       pos.x = WORLD.LAND_MIN_X + radius; hit.hit = true; hit.nx = 1; hit.nz = 0;
     }
@@ -1897,10 +1904,6 @@ export function createWorld(scene, renderer) {
     }
     if (pos.z > WORLD.LAND_MAX_Z - radius) {
       pos.z = WORLD.LAND_MAX_Z - radius; hit.hit = true; hit.nx = 0; hit.nz = -1;
-    }
-    const minZ = (pos.x < 12 ? WORLD.LAND_MIN_Z_PROM : WORLD.LAND_MIN_Z) + radius;
-    if (pos.z < minZ) {
-      pos.z = minZ; hit.hit = true; hit.nx = 0; hit.nz = 1;
     }
     return hit;
   }
