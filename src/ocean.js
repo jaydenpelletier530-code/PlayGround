@@ -836,10 +836,18 @@ export function createOceanLife(scene, world) {
   }
 
   function update(dt, time, focus, underwater, sharkFocus) {
+    // The whole underwater ecosystem is invisible from above the opaque sea
+    // surface; skipping it saves well over a hundred draw calls and all fish
+    // steering maths while the player is on land or driving.
+    if (!underwater) {
+      if (group.visible) group.visible = false;
+      return;
+    }
+    if (!group.visible) group.visible = true;
     updateFish(dt, time);
     updateShark(dt, time);
     updateKelp(time);
-    updateParticles(dt, time, focus, underwater);
+    updateParticles(dt, time, focus, true);
   }
 
   return {

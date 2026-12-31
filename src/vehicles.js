@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeSignTexture, makeTransparentTextTexture, makeCheckerTexture } from './textures.js';
+import { mergeGroupByMaterial } from './optimize.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -77,7 +78,10 @@ function makeWheel(radius, width, tireMat, hubMat) {
     spoke.rotation.x = (i / 5) * Math.PI;
     pivot.add(spoke);
   }
-  pivot.userData.tire = tire;
+  // Merge the wheel parts by material (tire+spokes, hub) so each wheel is two
+  // draw calls instead of eight. The merged tire mesh is what spins.
+  const mergedWheel = mergeGroupByMaterial(pivot);
+  pivot.userData.tire = mergedWheel.find((m) => m.material === tireMat) || tire;
   return pivot;
 }
 
@@ -91,7 +95,11 @@ function buildCarMesh(type, color) {
 
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.42 });
   const paintDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.62), roughness: 0.45, metalness: 0.35 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x17252f, roughness: 0.12, metalness: 0.62 });
+  // Transparent tinted glass so the interior, seats and seated driver stay visible.
+  const glass = new THREE.MeshStandardMaterial({
+    color: 0x9fd4e4, roughness: 0.06, metalness: 0.18,
+    transparent: true, opacity: 0.20, depthWrite: false, side: THREE.DoubleSide,
+  });
   const trim = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.62, metalness: 0.25 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xc9c9c6, roughness: 0.22, metalness: 0.85 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f0f11, roughness: 0.96 });
@@ -121,7 +129,8 @@ function buildCarMesh(type, color) {
 
   const cabinWidth = W * 0.8;
   const cabinMesh = new THREE.Mesh(extrudeProfile(cabin, cabinWidth, 0.035), glass);
-  cabinMesh.castShadow = true;
+  // Transparent glass should not cast an opaque block shadow over the cabin.
+  cabinMesh.castShadow = false;
   tilt.add(cabinMesh);
 
   // roof
@@ -210,6 +219,49 @@ function buildCarMesh(type, color) {
   const canvasMat = new THREE.MeshStandardMaterial({ color: 0x4b4a35, roughness: 0.95 });
 
   const parts = { doors: { left: null, right: null }, hood: null, trunk: null };
+
+  // Driver placement (local to tilt) per body style: left-hand drive.
+  const driver = type === 'sports'
+    ? { x: -W * 0.19, y: -0.65, z: -0.08 }
+    : type === 'suv'
+      ? { x: -W * 0.19, y: -0.32, z: -0.24 }
+      : { x: -W * 0.19, y: -0.50, z: -0.14 };
+
+  // Visible cabin interior: dashboard, steering wheel and front seats. All of
+  // it sits behind the transparent glass and turns with the car body.
+  {
+    const seatX = W * 0.19;
+    const dashY = cfg.doorTop + 0.015;
+    const dashZ = driver.z - 0.58;
+    addBox(tilt, cabinWidth * 0.82, 0.13, 0.24, bayMat, 0, dashY, dashZ, { castShadow: false });
+    addBox(tilt, cabinWidth * 0.72, 0.028, 0.09, trim, 0, dashY + 0.078, dashZ - 0.07, { castShadow: false });
+    // steering wheel (tilted toward the driver)
+    const wheelGrp = new THREE.Group();
+    wheelGrp.position.set(driver.x, dashY + 0.055, driver.z - 0.42);
+    wheelGrp.rotation.x = -0.30;
+    tilt.add(wheelGrp);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.022, 8, 18), trim);
+    rim.castShadow = false; wheelGrp.add(rim);
+    const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.022, 0.024), chrome);
+    const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.14, 0.024), chrome);
+    spokeV.position.y = -0.07;
+    wheelGrp.add(spokeH, spokeV);
+    // front seats + rear bench base
+    const seatBaseY = cfg.doorTop - 0.14;
+    const backBottom = cfg.doorTop - 0.10;
+    const backTop = Math.min(roof.y - 0.055, backBottom + 0.46);
+    const backH = Math.max(0.22, backTop - backBottom);
+    for (const sx of [-seatX, seatX]) {
+      addBox(tilt, 0.42, 0.10, 0.46, trim, sx, seatBaseY, driver.z + 0.04, { castShadow: false });
+      addBox(tilt, 0.42, backH, 0.10, trim, sx, backBottom + backH / 2, driver.z + 0.29, { castShadow: false });
+      addBox(tilt, 0.24, 0.13, 0.085, trim, sx, Math.min(roof.y - 0.12, backTop + 0.045), driver.z + 0.28, { castShadow: false });
+    }
+    if (type !== 'sports') {
+      addBox(tilt, cabinWidth * 0.76, 0.10, 0.40, trim, 0, seatBaseY, 0.82, { castShadow: false });
+    }
+    // center console / handbrake tunnel
+    addBox(tilt, 0.20, 0.16, 0.72, trim, 0, seatBaseY + 0.02, driver.z + 0.34, { castShadow: false });
+  }
 
   // Doors (driver on the left, passenger on the right)
   {
@@ -419,7 +471,13 @@ function buildCarMesh(type, color) {
     for (const sx of [-0.58, 0.58]) addBox(tilt, 0.08, 0.16, 0.2, trim, sx, 0.95, -half + 0.12, {});
   }
 
-  return { root, tilt, wheels, lights, spec, extras, parts };
+  // Collapse the dozens of static body boxes into one mesh per material and
+  // do the same for each animated panel (doors, hood, trunk).
+  const animatedPivots = [parts.doors.left.pivot, parts.doors.right.pivot, parts.hood.pivot, parts.trunk.pivot];
+  for (const pivot of animatedPivots) mergeGroupByMaterial(pivot);
+  mergeGroupByMaterial(tilt, animatedPivots);
+
+  return { root, tilt, wheels, lights, spec, extras, parts, driver };
 }
 
 export function createVehicle(scene, world, type = 'sedan', opts = {}) {
@@ -430,7 +488,7 @@ export function createVehicle(scene, world, type = 'sedan', opts = {}) {
   scene.add(root);
   const v = {
     type, name: opts.name || spec.name, color, spec, root, tilt: built.tilt, wheels: built.wheels, lights: built.lights, extras: built.extras,
-    parts: built.parts, lastDoorSide: 'left',
+    parts: built.parts, driver: built.driver, lastDoorSide: 'left',
     pos: new THREE.Vector3(opts.x || 0, 0.04, opts.z || 0), heading: opts.heading || 0, vel: new THREE.Vector3(), speed: 0,
     steering: 0, steerVisual: 0, radius: spec.radius, health: 100, maxHealth: 100, isPolice: type === 'police',
     isPlayer: false, sirenOn: false, ai: null, stunned: 0, impact: 0, wheelSpin: 0, label: opts.label || spec.name,

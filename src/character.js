@@ -1,6 +1,14 @@
 import * as THREE from 'three';
+import { mergeGroupVertexColor } from './optimize.js';
 
 const SKIN = 0xc28a66;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// One shared vertex-coloured material for every merged character part, so the
+// whole cast renders with a single shader program and a few dozen draw calls.
+const HUMAN_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 0.68, metalness: 0.06,
+});
 
 // Shared small-detail materials (reused by every character).
 const SHARED = {
@@ -506,6 +514,18 @@ export function createHumanoid(opts = {}) {
     torsoGroup.add(star);
   }
 
+  // Collapse each rigid limb / body part into a single vertex-coloured mesh.
+  // This cuts the character from ~90 meshes to 6 draw calls while keeping all
+  // articulated animation intact.
+  mergeGroupVertexColor(legL, HUMAN_MAT);
+  mergeGroupVertexColor(legR, HUMAN_MAT);
+  mergeGroupVertexColor(torsoGroup, HUMAN_MAT);
+  mergeGroupVertexColor(armL, HUMAN_MAT);
+  // Keep the pistol separate so it can be hidden while the player is seated
+  // behind the wheel (it still follows the right arm when visible).
+  mergeGroupVertexColor(armR, HUMAN_MAT, [gun]);
+  mergeGroupVertexColor(headGroup, HUMAN_MAT);
+
   // invisible hit box (used for raycasts)
   const hitMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.72, 1.95, 0.62),
@@ -642,6 +662,52 @@ export function animateSwimming(h, state) {
   torsoGroup.rotation.x += (0 - torsoGroup.rotation.x) * k;
   headGroup.rotation.x += ((0.72 + (state.pitch || 0) * 0.25) - headGroup.rotation.x) * k;
   headGroup.rotation.y += (0 - headGroup.rotation.y) * k;
+}
+
+/**
+ * Pose the player seated behind the wheel of a car. The humanoid root is
+ * parented to the vehicle's tilt group so it inherits body roll / pitch.
+ * state: { dt, steer, speed, jolt }
+ */
+export function animateSeated(h, state = {}) {
+  const dt = Math.min(state.dt || 0.016, 0.05);
+  const k = 1 - Math.exp(-dt * 14);
+  const { armL, armR, legL, legR, torsoGroup, headGroup } = h.parts;
+  const rig = h.rig || h.parts.rig;
+  const steer = clamp(state.steer || 0, -1, 1);
+  const speedK = clamp(Math.abs(state.speed || 0) / 24, 0, 1);
+  const jolt = clamp(state.jolt || 0, 0, 1);
+
+  // Relax any walking / swimming pose left over from before entering.
+  rig.position.x += (0 - rig.position.x) * k;
+  rig.position.y += (0 - rig.position.y) * k;
+  rig.position.z += (0 - rig.position.z) * k;
+  rig.rotation.x += ((0.06 + speedK * 0.025 + jolt * 0.04) - rig.rotation.x) * k;
+  rig.rotation.y += (0 - rig.rotation.y) * k;
+  rig.rotation.z += ((steer * 0.05) - rig.rotation.z) * k;
+
+  // Seated legs: thighs forward under the dash, knees slightly apart.
+  legL.rotation.x += ((1.34 + steer * 0.02) - legL.rotation.x) * k;
+  legR.rotation.x += ((1.34 - steer * 0.02) - legR.rotation.x) * k;
+  legL.rotation.z += ((0.05) - legL.rotation.z) * k;
+  legR.rotation.z += ((-0.05) - legR.rotation.z) * k;
+  legL.rotation.y += (0 - legL.rotation.y) * k;
+  legR.rotation.y += (0 - legR.rotation.y) * k;
+
+  // Arms reach forward to the steering wheel and follow the steering input.
+  armL.rotation.x += ((1.16) - armL.rotation.x) * k;
+  armR.rotation.x += ((1.16) - armR.rotation.x) * k;
+  armL.rotation.z += ((0.34 - steer * 0.10) - armL.rotation.z) * k;
+  armR.rotation.z += ((-0.34 - steer * 0.10) - armR.rotation.z) * k;
+  armL.rotation.y += ((0.12) - armL.rotation.y) * k;
+  armR.rotation.y += ((-0.12) - armR.rotation.y) * k;
+
+  torsoGroup.rotation.x += ((-0.02 + speedK * 0.035) - torsoGroup.rotation.x) * k;
+  torsoGroup.rotation.y += ((steer * 0.09) - torsoGroup.rotation.y) * k;
+  torsoGroup.rotation.z += ((steer * 0.025) - torsoGroup.rotation.z) * k;
+  headGroup.rotation.x += ((0.015) - headGroup.rotation.x) * k;
+  headGroup.rotation.y += ((steer * 0.16) - headGroup.rotation.y) * k;
+  headGroup.rotation.z += ((-steer * 0.035) - headGroup.rotation.z) * k;
 }
 
 export function getMuzzleWorld(h, out = new THREE.Vector3()) {

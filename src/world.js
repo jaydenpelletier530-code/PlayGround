@@ -395,15 +395,31 @@ export function createWorld(scene, renderer) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   };
+  const IS_TOUCH = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
   const water = new Reflector(new THREE.PlaneGeometry(1800, 1800, 48, 48), {
     shader: waterShader,
-    textureWidth: 512,
-    textureHeight: 288,
+    textureWidth: 384,
+    textureHeight: 216,
     clipBias: 0.003,
     multisample: 0,
   });
   water.material.toneMapped = false;
   const waterMat = water.material;
+  // The planar reflection re-renders the whole scene, so update it every other
+  // frame (every third on touch devices) instead of every single frame. The
+  // previous reflection texture is reused in between, which is imperceptible
+  // at speed but saves a full scene render pass.
+  {
+    const baseBeforeRender = water.onBeforeRender;
+    let reflectTick = 0;
+    water.onBeforeRender = function (renderer, scene, camera) {
+      const interval = IS_TOUCH ? 3 : 2;
+      const shouldUpdate = reflectTick % interval === 0;
+      reflectTick++;
+      if (!shouldUpdate) return;
+      baseBeforeRender.call(this, renderer, scene, camera);
+    };
+  }
   water.rotation.x = -Math.PI / 2;
   water.position.set(0, -0.42, -240);
   water.renderOrder = -5;
@@ -878,8 +894,10 @@ export function createWorld(scene, renderer) {
     const b = bridgeAt(0.052);
     for (const side of [-1, 1]) {
       const g = new THREE.Group();
-      g.position.set(b.x + b.rx * side * 9.2, 0, b.z + b.rz * side * 9.2);
+      const pierX = b.x + b.rx * side * 9.2, pierZ = b.z + b.rz * side * 9.2;
+      g.position.set(pierX, 0, pierZ);
       g.rotation.y = Math.atan2(b.tx, b.tz);
+      colliders.push({ minX: pierX - 1.75, maxX: pierX + 1.75, minZ: pierZ - 1.75, maxZ: pierZ + 1.75, label: 'bridge pier' });
       const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.8, 6.4, 2.8), stoneMat);
       shaft.position.y = 1.2; shaft.castShadow = true; shaft.receiveShadow = true; g.add(shaft);
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.6, 3.3), stonePlainMat);
@@ -1021,6 +1039,8 @@ export function createWorld(scene, renderer) {
   }
   addBalustradeX(-53.75, -63.8, 8.0);
   addBalustradeZ(-63.75, -53.75, 83.8);
+  colliders.push({ minX: -64.0, maxX: 8.2, minZ: -54.15, maxZ: -53.35, label: 'balustrade' });
+  colliders.push({ minX: -64.15, maxX: -63.35, minZ: -54.0, maxZ: 84.0, label: 'balustrade' });
 
   function addBench(x, z, rot = 0) {
     const g = new THREE.Group();
@@ -1070,12 +1090,10 @@ export function createWorld(scene, renderer) {
     cap.position.y = 5.73; g.add(cap);
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), ironMat);
     finial.position.y = 5.96; g.add(finial);
-    if (lit) {
-      const pl = new THREE.PointLight(0xffc98a, 28, 17, 2);
-      pl.position.set(0, 5.2, 0);
-      g.add(pl);
-    }
+    // Les lanternes restent emissives ; on n'ajoute pas de PointLight par lampadaire
+    // (chaque lumière supplémentaire ralentit tous les shaders de la scène).
     propGroup.add(g);
+    colliders.push({ minX: x - 0.3, maxX: x + 0.3, minZ: z - 0.3, maxZ: z + 0.3, label: 'lamp' });
   }
   addLamp(-58, -47.0, false);
   addLamp(-38, -47.0, false);
@@ -1380,16 +1398,13 @@ export function createWorld(scene, renderer) {
 
   function makeBuildingMaterials(style, w, d, h, bayW = 6.4, floorH = 6.8) {
     const base = facadeBases[style] || facadeBases.beige;
-    const repW = Math.max(1, Math.round(w / bayW));
-    const repD = Math.max(1, Math.round(d / bayW));
+    const rep = Math.max(1, Math.round(((w + d) * 0.5) / bayW));
     const repY = Math.max(1, Math.round(h / floorH));
-    const tW = cloneTex(base, repW, repY);
-    const tD = cloneTex(base, repD, repY);
+    const tex = cloneTex(base, rep, repY);
     const glass = style === 'glassBlue' || style === 'glassDark';
-    const matW = new THREE.MeshStandardMaterial({ map: tW, roughness: glass ? 0.28 : 0.88, metalness: glass ? 0.38 : 0.02 });
-    const matD = new THREE.MeshStandardMaterial({ map: tD, roughness: glass ? 0.28 : 0.88, metalness: glass ? 0.38 : 0.02 });
-    const roof = roofMats[style] || roofMats.beige;
-    return [matD, matD, roof, roof, matW, matW];
+    // One shared material per building (instead of a 6-slot material array)
+    // turns each box into a single draw call; the parapet hides the roof.
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: glass ? 0.28 : 0.88, metalness: glass ? 0.38 : 0.02 });
   }
 
   function addFarTower(x, z, w, d, h, style, opts = {}) {
@@ -1698,6 +1713,7 @@ export function createWorld(scene, renderer) {
     for (let z = -24; z <= 22; z += 4) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6), ironMat);
       post.position.set(45.2, 0.74, z); cityGroup.add(post);
+      colliders.push({ minX: 45.06, maxX: 45.34, minZ: z - 0.14, maxZ: z + 0.14, label: 'post' });
     }
   }
 
@@ -1724,6 +1740,7 @@ export function createWorld(scene, renderer) {
     });
     poleInst.castShadow = true;
     cityGroup.add(poleInst, bulbInst);
+    for (const [x, z] of lampPositions) colliders.push({ minX: x - 0.26, maxX: x + 0.26, minZ: z - 0.26, maxZ: z + 0.26, label: 'lamp' });
   }
 
   // -------------------------------------------------------------------------
@@ -1813,13 +1830,17 @@ export function createWorld(scene, renderer) {
     {
       const g = new THREE.Group();
       const bx = endB.x + endB.tx * 4.5, bz = endB.z + endB.tz * 4.5;
-      g.position.set(bx + endB.rx * 9.4, F.y, bz + endB.rz * 9.4);
-      g.rotation.y = Math.atan2(endB.tx, endB.tz);
+      const gwX = bx + endB.rx * 9.4, gwZ = bz + endB.rz * 9.4;
+      const gwRot = Math.atan2(endB.tx, endB.tz);
+      g.position.set(gwX, F.y, gwZ);
+      g.rotation.y = gwRot;
       for (const sx of [-2.6, 2.6]) {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 0.4), stoneMat);
         post.position.set(sx, 2.6, 0); post.castShadow = true; g.add(post);
         const cap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), stonePlainMat);
         cap.position.set(sx, 5.35, 0); g.add(cap);
+        const px = gwX + sx * Math.cos(gwRot), pz = gwZ - sx * Math.sin(gwRot);
+        colliders.push({ minX: px - 0.42, maxX: px + 0.42, minZ: pz - 0.42, maxZ: pz + 0.42, label: 'gateway post' });
       }
       const tex = makeSignTexture('NORTHWOOD', { bg: '#1c2b24', fg: '#f2e2bd', accent: '#e0b04c', border: '#e0b04c', sub: 'WELCOME TO THE WATERFRONT', w: 1024, h: 256 });
       const board = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.7, 0.16), new THREE.MeshStandardMaterial({ color: 0x24332b, roughness: 0.8 }));

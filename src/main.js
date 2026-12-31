@@ -6,7 +6,7 @@ import '@fontsource/barlow-condensed/800.css';
 import './style.css';
 import * as THREE from 'three';
 import { createWorld, WORLD } from './world.js';
-import { createHumanoid, animateHumanoid, animateSwimming, createPed, createEnemy, getMuzzleWorld } from './character.js';
+import { createHumanoid, animateHumanoid, animateSwimming, animateSeated, createPed, createEnemy, getMuzzleWorld } from './character.js';
 import { createOceanLife } from './ocean.js';
 import {
   createVehicle, stepVehicle, updateSirenVisual, spawnTrafficVehicle, stepTrafficVehicle,
@@ -95,11 +95,18 @@ function boot() {
   // -------------------------------------------------------------------------
   // Renderer / scene / camera / world
   // -------------------------------------------------------------------------
+  const IS_TOUCH_DEVICE = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
   const renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  let maxDpr = Math.min(window.devicePixelRatio || 1, IS_TOUCH_DEVICE ? 1.15 : 1.25);
+  let renderDpr = maxDpr;
+  renderer.setPixelRatio(renderDpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Shadow map is refreshed every other frame (every third on touch), not on
+  // both the main pass and the planar-reflection pass.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
@@ -790,6 +797,8 @@ function boot() {
     if (currentVehicle) {
       const v = currentVehicle;
       v.isPlayer = false; v._destroyed = true; v.health = 0;
+      // Detach the driver mesh before the wreck is removed from the scene.
+      if (player.human.root.parent !== scene) scene.add(player.human.root);
       scene.remove(v.root);
       currentVehicle = null;
     }
@@ -812,7 +821,10 @@ function boot() {
     player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
     S.swimming = false;
     player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
+    releasePlayerFromVehicle();
     player.human.dead = false; player.human.root.visible = true;
+    player.human.root.position.copy(player.pos);
+    player.human.root.rotation.set(0, -player.heading, 0);
     cameraYaw = player.heading; cameraPitch = 0.07;
     S.wanted = 0; S.evading = false; S.wantedEvade = 0; S.wantedCooldown = 0;
     clearCops();
@@ -1186,6 +1198,57 @@ function boot() {
   // -------------------------------------------------------------------------
   // Player on foot
   // -------------------------------------------------------------------------
+  // Oriented-box collision against every parked / moving vehicle. Returns true
+  // when the player was pushed out, so walking into a car never ghosts through.
+  function resolveVehicleCollisions(pos, radius) {
+    let hit = false;
+    for (const v of allVehicles()) {
+      if (!v || v === currentVehicle || v._destroyed) continue;
+      const h = v.heading, c = Math.cos(h), s = Math.sin(h);
+      const dx = pos.x - v.pos.x, dz = pos.z - v.pos.z;
+      const lx = dx * c + dz * s;       // local right (+X)
+      const lz = dx * s - dz * c;       // local forward (+Z is rear, front is -Z)
+      const hw = v.spec.width * 0.5 + radius * 0.85;
+      const hl = v.spec.length * 0.5 + radius * 0.85;
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
+      const pushX = hw - Math.abs(lx);
+      const pushZ = hl - Math.abs(lz);
+      let ox = 0, oz = 0;
+      if (pushX < pushZ) ox = (Math.sign(lx) || 1) * pushX;
+      else oz = (Math.sign(lz) || 1) * pushZ;
+      pos.x += ox * c + oz * s;
+      pos.z += ox * s - oz * c;
+      hit = true;
+    }
+    return hit;
+  }
+
+  function seatPlayerInVehicle(v) {
+    const h = player.human;
+    if (h.root.parent !== v.tilt) v.tilt.add(h.root);
+    const d = v.driver || { x: -v.spec.width * 0.19, y: -0.50, z: -0.14 };
+    h.root.position.set(d.x, d.y, d.z);
+    h.root.rotation.set(0, 0, 0);
+    h.root.visible = true;
+    if (h.gun) h.gun.visible = false;
+    h.dead = false;
+  }
+
+  function releasePlayerFromVehicle() {
+    const h = player.human;
+    if (h.root.parent !== scene) scene.add(h.root);
+    if (h.gun) h.gun.visible = true;
+    h.rig.position.set(0, 0, 0);
+    h.rig.rotation.set(0, 0, 0);
+    h.parts.torsoGroup.rotation.set(0, 0, 0);
+    h.parts.headGroup.rotation.set(0, 0, 0);
+    h.parts.armL.rotation.set(0, 0, 0);
+    h.parts.armR.rotation.set(0, 0, 0);
+    h.parts.legL.rotation.set(0, 0, 0);
+    h.parts.legR.rotation.set(0, 0, 0);
+    h.root.rotation.set(0, 0, 0);
+  }
+
   function updatePlayer(dt) {
     if (vehicleTransition) {
       const tr = vehicleTransition;
@@ -1306,10 +1369,21 @@ function boot() {
     if (moving) {
       player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 12));
       const sp = speed * Math.min(1, mag) * (S.reloading ? 0.82 : 1);
-      player.pos.x += (moveX / (mag || 1)) * sp * dt;
-      player.pos.z += (moveZ / (mag || 1)) * sp * dt;
-      world.constrainToWalkable(player.pos, 0.42);
+      const dirX = moveX / (mag || 1), dirZ = moveZ / (mag || 1);
+      const stepDist = sp * dt;
+      // Sub-step fast movement so a long frame can never tunnel through a prop.
+      const steps = Math.max(1, Math.ceil(stepDist / 0.16));
+      const stepX = dirX * stepDist / steps, stepZ = dirZ * stepDist / steps;
+      for (let i = 0; i < steps; i++) {
+        player.pos.x += stepX; player.pos.z += stepZ;
+        world.constrainToWalkable(player.pos, 0.42);
+        world.resolveColliders(player.pos, 0.42);
+        resolveVehicleCollisions(player.pos, 0.42);
+      }
+    } else {
+      // Still push out if a moving car or sliding prop encroaches on us.
       world.resolveColliders(player.pos, 0.42);
+      resolveVehicleCollisions(player.pos, 0.42);
     }
 
     const gy = world.groundHeightAt(player.pos.x, player.pos.z);
@@ -1442,7 +1516,8 @@ function boot() {
     v.isPlayer = true; v.parked = false;
     currentVehicle = v;
     S.swimming = false;
-    player.inVehicle = true; player.human.root.visible = false;
+    player.inVehicle = true;
+    seatPlayerInVehicle(v);
     player.pos.copy(v.pos); player.heading = v.heading;
     cameraYaw = v.heading; cameraPitch = 0.25; vehicleCamHold = 0;
     S.nearVehicle = null; S.reloading = false;
@@ -1488,10 +1563,14 @@ function boot() {
     v.vel.set(0, 0, 0); v.speed = 0;
     if (!v._destroyed && v.health > 0 && !parked.includes(v)) parked.push(v);
     currentVehicle = null;
-    player.inVehicle = false; player.human.root.visible = true;
+    player.inVehicle = false;
+    releasePlayerFromVehicle();
     const px = tr.pos.x, pz = tr.pos.z;
     player.pos.set(px, world.groundHeightAt(px, pz), pz);
     player.heading = v.heading; player.vy = 0; player.grounded = true;
+    player.human.root.visible = true;
+    player.human.root.position.copy(player.pos);
+    player.human.root.rotation.set(0, -player.heading, 0);
     cameraYaw = v.heading; cameraPitch = 0.07; vehicleCamHold = 0;
     audio.uiClick();
     audio.updateEngine(false, 0, 0);
@@ -2305,6 +2384,12 @@ function boot() {
     }
     if (currentVehicle) updateCurrentVehicle(dt); else updatePlayer(dt);
     if (S.dead) return;
+    if (currentVehicle && player.inVehicle) {
+      animateSeated(player.human, {
+        dt, time, steer: currentVehicle.steerVisual,
+        speed: currentVehicle.speed, jolt: currentVehicle.impact,
+      });
+    }
     updateCops(dt);
     updateEnemies(dt);
     if (S.dead) return;
@@ -2523,7 +2608,9 @@ function boot() {
 
   function onResize() {
     const w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    maxDpr = Math.min(window.devicePixelRatio || 1, IS_TOUCH_DEVICE ? 1.15 : 1.25);
+    renderDpr = Math.min(renderDpr, maxDpr);
+    renderer.setPixelRatio(renderDpr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -2539,10 +2626,31 @@ function boot() {
   camera.updateProjectionMatrix();
   clock.start();
 
+  let perfElapsed = 0, perfFrames = 0, shadowTick = 0, minimapAccum = 1;
+  const SHADOW_INTERVAL = IS_TOUCH_DEVICE ? 3 : 2;
+  const MINIMAP_INTERVAL = IS_TOUCH_DEVICE ? 1 / 15 : 1 / 30;
+
   function frame() {
     requestAnimationFrame(frame);
-    const dt = Math.min(clock.getDelta(), 0.05);
+    const rawDt = clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
     if (!S.paused) {
+      // Adaptive resolution: step the internal pixel ratio down when frames run
+      // long, and back up once the scene is comfortably smooth again.
+      if (rawDt > 0 && rawDt < 0.25) {
+        perfElapsed += rawDt; perfFrames++;
+        if (perfFrames >= 40) {
+          const avg = perfElapsed / perfFrames;
+          if (avg > 0.026 && renderDpr > 0.68) {
+            renderDpr = Math.max(0.68, renderDpr - 0.12);
+            renderer.setPixelRatio(renderDpr);
+          } else if (avg < 0.0175 && renderDpr < maxDpr) {
+            renderDpr = Math.min(maxDpr, renderDpr + 0.05);
+            renderer.setPixelRatio(renderDpr);
+          }
+          perfElapsed = 0; perfFrames = 0;
+        }
+      }
       time += dt;
       if (!S.started) {
         updateIdleCamera();
@@ -2575,8 +2683,14 @@ function boot() {
       );
       audio.updateSiren(S.started && S.sirenActive && !S.dead && !S.overlayOpen, S.sirenProx);
     }
+    shadowTick++;
+    if (shadowTick % SHADOW_INTERVAL === 0) renderer.shadowMap.needsUpdate = true;
     updateTracers(dt);
-    if (S.started) { updateHud(); minimap.draw(minimapState()); }
+    if (S.started) {
+      updateHud();
+      minimapAccum += dt;
+      if (minimapAccum >= MINIMAP_INTERVAL) { minimapAccum = 0; minimap.draw(minimapState()); }
+    }
     renderer.render(scene, camera);
   }
   requestAnimationFrame(frame);
