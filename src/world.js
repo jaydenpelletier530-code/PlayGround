@@ -1304,16 +1304,10 @@ export function createWorld(scene, renderer) {
     // grill top
     const grill = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 1.0), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.2, metalness: 0.9 }));
     grill.position.y = 1.57; g.add(grill);
-    // hot dogs on the grill (small cylinders)
-    const dogMat = new THREE.MeshStandardMaterial({ color: 0xd97a4a, roughness: 0.6 });
-    const bunMat = new THREE.MeshStandardMaterial({ color: 0xe8c98a, roughness: 0.7 });
-    for (let i = 0; i < 4; i++) {
-      const bx = -0.7 + i * 0.47;
-      const bun = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10), bunMat);
-      bun.position.set(bx, 1.66, 0); bun.rotation.z = Math.PI / 2; g.add(bun);
-      const dog = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.3, 8), dogMat);
-      dog.position.set(bx, 1.66, 0); dog.rotation.z = Math.PI / 2; g.add(dog);
-    }
+    // The detailed hot dogs on the grill are created and animated in main.js.
+    // A thin serving board keeps the counter front readable from the promenade.
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.04, 0.46), new THREE.MeshStandardMaterial({ color: 0x7a4e2b, roughness: 0.82 }));
+    board.position.set(0, 1.6, 0.3); board.castShadow = true; g.add(board);
     // wheels
     for (const sx of [-0.95, 0.95]) {
       const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.14, 14), ironMat);
@@ -1358,9 +1352,9 @@ export function createWorld(scene, renderer) {
     lid.position.set(1.3, 1.13, -0.75); g.add(lid);
 
     propGroup.add(g);
-    colliders.push({ minX: -12.6, maxX: -9.4, minZ: -49.2, maxZ: -46.0, label: 'cart' });
-    // cooking zone (where the cook stands and where the player interacts)
-    colliders.push({ minX: -11.6, maxX: -10.4, minZ: -48.4, maxZ: -46.8, label: 'cookzone' });
+    // Tight cart footprint so the cook can work behind it and customers can
+    // reach the counter from the promenade side.
+    colliders.push({ minX: -12.45, maxX: -9.55, minZ: -48.3, maxZ: -46.9, label: 'cart' });
   }
 
   // a few seagulls

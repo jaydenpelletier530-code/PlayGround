@@ -14,6 +14,7 @@ import {
 } from './vehicles.js';
 import { GameAudio } from './audio.js';
 import { Minimap } from './minimap.js';
+import { createHotDog, createRawHotDog, createPhoneMesh, createSpatula, createChefHat } from './props.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -32,6 +33,11 @@ const SPAWN = { x: -30, z: -34, heading: 0 };
 const TAXI_SPOT = { x: 3.0, z: -34, heading: 0 };
 const HOTDOG_POS = { x: -11, z: -47.6 };
 const HOTDOG_COST = 25;
+const HOTDOG_STEAL_TIME = 10;
+const COOK_STATION = { x: -10.9, z: -48.72, heading: Math.PI };
+const HOTDOG_SLOTS = [-0.66, -0.22, 0.22, 0.66].map((dx, i) => ({
+  x: HOTDOG_POS.x + dx, y: 1.745, z: HOTDOG_POS.z + 0.3, rotY: [-0.06, 0.04, -0.03, 0.05][i],
+}));
 
 const GARAGE = { x: 148, z: 77.2 };
 const LOT = { x: 40.5, z: -13 };
@@ -145,7 +151,10 @@ function boot() {
     shootTimer: 0, reloading: false, reloadTimer: 0, recoil: 0, lastShotAt: -10, muted: false,
     pendingNext: false, nextMissionIndex: 0, missionCooldown: 0,
     throttleSmoothed: 0, nearVehicle: null, phoneOpen: false,
-    hotdog: false, hotdogTimer: 0, hotdogPhase: 'none',
+    hotdog: false, hotdogBites: 0, hotdogSource: null, hotdogPending: false,
+    hotdogAction: 'none', hotdogActionTimer: 0, hotdogActionDuration: 0,
+    eating: false, eatTimer: 0, eatBiteDone: false, eatBiteIndex: 0,
+    stealTimer: 0, stealWarned: false, snatchSprint: 0, snatchMove: 0, snatchDir: { x: 0, z: 1 },
     swimming: false, underwater: false, swimPhase: 0, swimHintShown: false,
     oxygen: OXYGEN_MAX, drowning: false, drownToast: false, drownHitTimer: 0,
   };
@@ -179,6 +188,63 @@ function boot() {
   };
   scene.add(player.human.root);
   player.human.root.position.copy(player.pos);
+
+  // -------------------------------------------------------------------------
+  // Hot-dog stand: detailed hot dogs, grill states, held hot dog & cook props
+  // -------------------------------------------------------------------------
+  const playerHotDogMesh = createHotDog({ scale: 0.8 });
+  playerHotDogMesh.visible = false;
+  playerHotDogMesh.position.set(0, -0.79, -0.06);
+  player.human.parts.armR.add(playerHotDogMesh);
+
+  const hotdogCart = {
+    slots: HOTDOG_SLOTS.map(() => ({ state: 'cooked', pop: 0 })),
+    dogs: [], raws: [],
+    cooking: false, cookingSlot: -1, cookTime: 0, cookDuration: 3.4,
+    cookCooldown: 0, cookDoneTimer: 0,
+    serveTimer: 0, serveGiven: true,
+    handoffDog: null,
+    steam: null,
+  };
+  for (let i = 0; i < HOTDOG_SLOTS.length; i++) {
+    const s = HOTDOG_SLOTS[i];
+    const dog = createHotDog({ scale: 0.78 });
+    dog.position.set(s.x, s.y, s.z);
+    dog.rotation.y = s.rotY;
+    scene.add(dog);
+    hotdogCart.dogs.push(dog);
+    const raw = createRawHotDog({ scale: 0.78 });
+    raw.position.set(s.x, s.y, s.z);
+    raw.rotation.y = s.rotY;
+    raw.visible = false;
+    scene.add(raw);
+    hotdogCart.raws.push(raw);
+  }
+  {
+    const COUNT = 18;
+    const pos = new Float32Array(COUNT * 3);
+    const seed = [];
+    for (let i = 0; i < COUNT; i++) {
+      seed.push({
+        ox: (Math.random() - 0.5) * 1.6, oz: (Math.random() - 0.5) * 0.35,
+        life: Math.random(), speed: 0.35 + Math.random() * 0.35,
+      });
+      pos[i * 3] = HOTDOG_POS.x + seed[i].ox;
+      pos[i * 3 + 1] = 1.95;
+      pos[i * 3 + 2] = HOTDOG_POS.z + 0.3 + seed[i].oz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xdfe7e4, size: 0.16, transparent: true, opacity: 0.0,
+      depthWrite: false, sizeAttenuation: true,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    points.visible = false;
+    scene.add(points);
+    hotdogCart.steam = { points, geo, mat, seed };
+  }
 
   // -------------------------------------------------------------------------
   // Entities
@@ -346,16 +412,40 @@ function boot() {
     peds.push(p);
     return p;
   }
-  // Cuisinier du stand de hot-dogs : il reste à son poste et cuisine.
+  // Cuisinier du stand de hot-dogs : il prépare les hot-dogs derrière le
+  // comptoir, poursuit les voleurs, puis appelle la police au bout de 10 s.
   function spawnCook() {
-    const human = createPed({ jacket: 0xffffff, jacketDark: 0xe8e0d0, pants: 0x2a2a2a, shirt: 0xffffff, shoes: 0x222222, hair: 0x2a1f19, scale: 0.95 });
+    const human = createPed({
+      jacket: 0xffffff, jacketDark: 0xe4ded0, pants: 0x2a2a2a, shirt: 0xf2eee4,
+      shoes: 0x222222, hair: 0x2a1f19, scale: 0.95, hairStyle: 'buzz', glasses: false, cap: null,
+    });
     scene.add(human.root);
-    const cx = -10.9, cz = -47.4;
+    const hat = createChefHat();
+    hat.position.set(0, 0.13, 0);
+    human.parts.headGroup.add(hat);
+    const spatula = createSpatula();
+    spatula.position.set(0.01, -0.72, -0.06);
+    spatula.rotation.set(0.15, 0, 0);
+    human.parts.armR.add(spatula);
+    const phoneMesh = createPhoneMesh();
+    phoneMesh.position.set(-0.02, -0.75, -0.09);
+    phoneMesh.rotation.set(-0.2, 0, 0.15);
+    phoneMesh.visible = false;
+    human.parts.armR.add(phoneMesh);
+    const handoffDog = createHotDog({ scale: 0.78 });
+    handoffDog.position.set(0, -0.8, -0.08);
+    handoffDog.visible = false;
+    human.parts.armL.add(handoffDog);
     const p = {
       kind: 'cook', human,
-      pos: new THREE.Vector3(cx, world.groundHeightAt(cx, cz), cz),
-      heading: 0, speed: 0, wait: 0, panic: 0, health: 55, dead: false, deadTime: 0,
-      cookPhase: Math.random() * 6.28, cookAngry: 0,
+      pos: new THREE.Vector3(COOK_STATION.x, world.groundHeightAt(COOK_STATION.x, COOK_STATION.z), COOK_STATION.z),
+      heading: COOK_STATION.heading, speed: 0, wait: 0, panic: 0, health: 80, dead: false, deadTime: 0,
+      cookPhase: Math.random() * 6.28,
+      cookState: 'station', chaseTimer: 0, chaseWarned: false,
+      attackTimer: 0, attackCooldown: 0, attackHit: false,
+      phoneTimer: 0, phoneCalled: false, phoneKeyTimer: 0,
+      carryingDog: false,
+      hat, spatula, phoneMesh, handoffDog,
     };
     human.hitMesh.userData.entity = p;
     human.root.position.copy(p.pos);
@@ -366,6 +456,756 @@ function boot() {
   for (let i = 0; i < PED_ROUTES.length; i++) spawnPed(i);
   spawnPed(0, 0.55); spawnPed(6, 0.4); spawnPed(4, 0.3);
   spawnCook();
+
+  // -------------------------------------------------------------------------
+  // Hot-dog stand logic: stock, cooking, purchase, theft, chase, phone call
+  // -------------------------------------------------------------------------
+  function findCook() {
+    return peds.find((p) => p.kind === 'cook' && !p.dead) || peds.find((p) => p.kind === 'cook') || null;
+  }
+
+  function cancelCooking() {
+    if (!hotdogCart.cooking) return;
+    const idx = hotdogCart.cookingSlot;
+    if (idx >= 0 && hotdogCart.slots[idx].state === 'raw') hotdogCart.slots[idx].state = 'empty';
+    hotdogCart.cooking = false;
+    hotdogCart.cookingSlot = -1;
+    hotdogCart.cookTime = 0;
+  }
+
+  function startCooking() {
+    if (hotdogCart.cooking || hotdogCart.cookCooldown > 0) return false;
+    const idx = hotdogCart.slots.findIndex((s) => s.state === 'empty');
+    if (idx < 0) return false;
+    hotdogCart.slots[idx].state = 'raw';
+    hotdogCart.slots[idx].pop = 0;
+    hotdogCart.cooking = true;
+    hotdogCart.cookingSlot = idx;
+    hotdogCart.cookTime = 0;
+    hotdogCart.cookDoneTimer = 0;
+    return true;
+  }
+
+  function finishCooking() {
+    const idx = hotdogCart.cookingSlot;
+    if (idx >= 0) {
+      hotdogCart.slots[idx].state = 'cooked';
+      hotdogCart.slots[idx].pop = 1;
+    }
+    hotdogCart.cooking = false;
+    hotdogCart.cookingSlot = -1;
+    hotdogCart.cookTime = 0;
+    hotdogCart.cookCooldown = 0.55;
+    hotdogCart.cookDoneTimer = 1.0;
+    audio.tone(1280, 0.11, 'triangle', 0.07);
+    audio.tone(1760, 0.17, 'triangle', 0.05, 0.08);
+  }
+
+  function removeCookedHotDog() {
+    for (let i = hotdogCart.slots.length - 1; i >= 0; i--) {
+      if (hotdogCart.slots[i].state === 'cooked') {
+        hotdogCart.slots[i].state = 'empty';
+        hotdogCart.slots[i].pop = 0;
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function addCookedHotDog() {
+    let idx = hotdogCart.slots.findIndex((s) => s.state === 'empty');
+    if (idx < 0) idx = hotdogCart.slots.findIndex((s) => s.state === 'raw');
+    if (idx < 0) return -1;
+    if (hotdogCart.slots[idx].state === 'raw' && hotdogCart.cookingSlot === idx) {
+      hotdogCart.cooking = false;
+      hotdogCart.cookingSlot = -1;
+      hotdogCart.cookTime = 0;
+    }
+    hotdogCart.slots[idx].state = 'cooked';
+    hotdogCart.slots[idx].pop = 1;
+    return idx;
+  }
+
+  function giveHotDogToPlayer(source) {
+    S.hotdogPending = false;
+    hotdogCart.serveTimer = 0;
+    if (hotdogCart.handoffDog) hotdogCart.handoffDog.visible = false;
+    hotdogCart.serveGiven = true;
+    S.hotdog = true;
+    S.hotdogBites = 0;
+    S.hotdogSource = source;
+    S.eating = false;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.hotdogAction = 'receive';
+    S.hotdogActionTimer = 0.8;
+    S.hotdogActionDuration = 0.8;
+    playerHotDogMesh.visible = true;
+    playerHotDogMesh.scale.setScalar(0.8);
+    audio.tone(660, 0.07, 'triangle', 0.05);
+    toast('Hot dog', 'Hot-dog acheté (25 $) — E pour le manger en 4 bouchées.', 2800);
+  }
+
+  function beginEatHotDog() {
+    if (!S.hotdog || S.eating || S.hotdogPending) return;
+    S.eating = true;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.hotdogBites = 0;
+    S.hotdogAction = 'none';
+    S.hotdogActionTimer = 0;
+    audio.noise(0.06, 0.05, 900, 'bandpass', 1.2);
+  }
+
+  function updateHotdogOnFoot(dt) {
+    if (S.hotdogActionTimer > 0) {
+      S.hotdogActionTimer = Math.max(0, S.hotdogActionTimer - dt);
+      if (S.hotdogActionTimer === 0) S.hotdogAction = 'none';
+    }
+    if (S.eating) {
+      S.eatTimer += dt;
+      if (!S.eatBiteDone && S.eatTimer >= 0.3) {
+        S.eatBiteDone = true;
+        S.eatBiteIndex = Math.min(4, S.eatBiteIndex + 1);
+        S.hotdogBites = S.eatBiteIndex;
+        audio.noise(0.08, 0.11, 620, 'bandpass', 1.5);
+        audio.tone(140, 0.055, 'triangle', 0.045, 0, 90);
+        player.health = Math.min(100, player.health + (S.eatBiteIndex >= 4 ? 3 : 4));
+        if (S.eatBiteIndex < 4) toast('Hot dog', `Bouchée ${S.eatBiteIndex}/4`, 900);
+        if (S.eatBiteIndex >= 4) {
+          S.hotdog = false;
+          S.hotdogSource = null;
+          S.hotdogPending = false;
+        }
+      }
+      if (S.eatTimer >= 0.6) {
+        if (S.eatBiteIndex >= 4) {
+          S.eating = false;
+          S.eatTimer = 0;
+          S.eatBiteDone = false;
+          S.hotdogBites = 0;
+          S.hotdogAction = 'none';
+          toast('Hot dog', 'Miam ! Hot-dog mangé — Santé +15', 2000);
+        } else {
+          S.eatTimer = 0;
+          S.eatBiteDone = false;
+        }
+      }
+    }
+    if (S.hotdog) {
+      const remain = 1 - Math.min(4, S.hotdogBites) * 0.21;
+      let sq = 1;
+      if (S.eating) {
+        const u = clamp(S.eatTimer / 0.6, 0, 1);
+        sq = 1 - Math.sin(u * Math.PI) * 0.16;
+      }
+      playerHotDogMesh.scale.set(0.8 * Math.max(0.12, remain) * sq, 0.8, 0.8);
+      playerHotDogMesh.rotation.x = S.eating ? Math.sin((S.eatTimer / 0.6) * Math.PI * 2) * 0.08 : 0;
+    } else {
+      playerHotDogMesh.scale.setScalar(0.8);
+      playerHotDogMesh.rotation.x = 0;
+    }
+    if (!currentVehicle && !player.inVehicle) player.human.gun.visible = !S.hotdog;
+  }
+
+  function applyPlayerHotdogPose(dt) {
+    if (!player.human || currentVehicle) return;
+    const h = player.human;
+    const armR = h.parts.armR, armL = h.parts.armL, head = h.parts.headGroup;
+    const k = Math.min(1, dt * 13);
+    let tx = null, ty = 0, tz = 0, kk = k;
+    if (S.eating) {
+      const u = clamp(S.eatTimer / 0.6, 0, 1);
+      const bob = Math.sin(u * Math.PI);
+      tx = 1.82 + 0.14 * bob;
+      ty = -0.78;
+      tz = -0.30 - 0.04 * bob;
+      armL.rotation.x += (0.3 - armL.rotation.x) * k * 0.6;
+      armL.rotation.z += (-0.12 - armL.rotation.z) * k * 0.6;
+      head.rotation.x += ((0.16 + 0.08 * bob) - head.rotation.x) * k;
+    } else if (S.hotdogAction === 'receive' && S.hotdogActionTimer > 0) {
+      const u = 1 - S.hotdogActionTimer / (S.hotdogActionDuration || 0.8);
+      if (u < 0.45) { tx = 1.55; ty = 0.5; tz = 0.12; }
+      else { tx = 1.05; ty = 0.35; tz = 0.2; }
+      kk = Math.min(1, dt * 18);
+    } else if (S.hotdogAction === 'snatch' && S.hotdogActionTimer > 0) {
+      const u = 1 - S.hotdogActionTimer / (S.hotdogActionDuration || 0.75);
+      if (u < 0.28) { tx = 1.68; ty = 0.12; tz = -0.06; kk = Math.min(1, dt * 22); }
+      else { tx = 1.02; ty = 0.35; tz = 0.2; kk = Math.min(1, dt * 14); }
+    } else if (S.hotdogAction === 'return' && S.hotdogActionTimer > 0) {
+      const u = 1 - S.hotdogActionTimer / (S.hotdogActionDuration || 0.45);
+      if (u < 0.55) { tx = 1.55; ty = 0.35; tz = 0.1; }
+      else { tx = 1.05; ty = 0.35; tz = 0.2; }
+      kk = Math.min(1, dt * 18);
+    } else if (S.hotdog) {
+      tx = 1.05;
+      ty = 0.35;
+      tz = 0.2;
+    }
+    if (tx !== null) {
+      armR.rotation.x += (tx - armR.rotation.x) * kk;
+      armR.rotation.y += (ty - armR.rotation.y) * kk;
+      armR.rotation.z += (tz - armR.rotation.z) * kk;
+    }
+  }
+
+  function startCookChase(p) {
+    cancelCooking();
+    hotdogCart.serveTimer = 0;
+    hotdogCart.serveGiven = true;
+    hotdogCart.handoffDog = null;
+    if (p.handoffDog) p.handoffDog.visible = false;
+    p.cookState = 'chase';
+    p.chaseTimer = HOTDOG_STEAL_TIME;
+    p.attackTimer = 0;
+    p.attackCooldown = 0.45;
+    p.attackHit = false;
+    p.phoneMesh.visible = false;
+    p.spatula.visible = true;
+    S.stealTimer = HOTDOG_STEAL_TIME;
+    S.stealWarned = false;
+    toast('Cuisinier', 'Hé ! Rends-moi mon hot-dog !', 2400);
+    audio.tone(300, 0.12, 'square', 0.05);
+    audio.tone(240, 0.16, 'square', 0.04, 0.1);
+    panicPeds(p.pos.x, p.pos.z, 8);
+  }
+
+  function startCookPhone(p) {
+    p.cookState = 'phone';
+    p.phoneTimer = 3.2;
+    p.phoneCalled = false;
+    p.phoneKeyTimer = 0;
+    p.attackTimer = 0;
+    p.carryingDog = false;
+    p.handoffDog.visible = false;
+    p.spatula.visible = false;
+    p.phoneMesh.visible = true;
+    S.stealTimer = 0;
+    toast('Cuisinier', 'Allô, police ? On m’a volé un hot-dog !', 2600);
+    audio.tone(600, 0.08, 'square', 0.045);
+    audio.tone(800, 0.08, 'square', 0.045, 0.1);
+    audio.tone(600, 0.08, 'square', 0.045, 0.2);
+  }
+
+  function recoverHotDogFromPlayer(p) {
+    S.hotdog = false;
+    S.hotdogSource = null;
+    S.hotdogBites = 0;
+    S.eating = false;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.hotdogAction = 'none';
+    S.hotdogActionTimer = 0;
+    S.hotdogPending = false;
+    S.stealTimer = 0;
+    S.snatchMove = 0;
+    playerHotDogMesh.visible = false;
+    p.cookState = 'return';
+    p.attackTimer = 0;
+    p.attackCooldown = 0;
+    p.carryingDog = true;
+    p.handoffDog.visible = true;
+    p.phoneMesh.visible = false;
+    p.spatula.visible = true;
+    toast('Cuisinier', 'Et voilà ! On ne vole pas mon hot-dog !', 2800);
+  }
+
+  function returnStolenHotDog() {
+    if (!S.hotdog || S.hotdogSource !== 'stolen' || S.hotdogPending) return;
+    S.hotdog = false;
+    S.hotdogSource = null;
+    S.hotdogBites = 0;
+    S.eating = false;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.hotdogAction = 'return';
+    S.hotdogActionTimer = 0.45;
+    S.hotdogActionDuration = 0.45;
+    S.stealTimer = 0;
+    S.snatchMove = 0;
+    playerHotDogMesh.visible = false;
+    addCookedHotDog();
+    const p = findCook();
+    if (p && p.cookState === 'chase') {
+      p.cookState = 'return';
+      p.attackTimer = 0;
+      p.carryingDog = false;
+      p.handoffDog.visible = false;
+      p.phoneMesh.visible = false;
+      p.spatula.visible = true;
+    }
+    toast('Cuisinier', 'C’est ça, rends-le. La prochaine fois, tu paies.', 3000);
+    audio.uiClick();
+  }
+
+  function cookAttackLand(p) {
+    const dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const nx = dx / l, nz = dz / l;
+    for (let i = 0; i < 5; i++) {
+      player.pos.x += nx * 0.22;
+      player.pos.z += nz * 0.22;
+      world.constrainToWalkable(player.pos, 0.42);
+      world.resolveColliders(player.pos, 0.42);
+      resolveVehicleCollisions(player.pos, 0.42);
+    }
+    player.pos.y = world.groundHeightAt(player.pos.x, player.pos.z);
+    damagePlayer(5 + Math.random() * 3);
+    audio.hit();
+    S.shake = Math.max(S.shake, 0.2);
+    if (!S.dead && S.hotdog && S.hotdogSource === 'stolen') recoverHotDogFromPlayer(p);
+  }
+
+  function segmentHitsCart(ax, az, bx, bz) {
+    // Slab test against the cart footprint expanded by the cook's radius.
+    const minX = -12.77, maxX = -9.23, minZ = -48.62, maxZ = -46.58;
+    let t0 = 0, t1 = 1;
+    const dx = bx - ax, dz = bz - az;
+    const clip = (p, q) => {
+      if (Math.abs(p) < 1e-8) return q >= 0;
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    };
+    return clip(-dx, ax - minX) && clip(dx, maxX - ax) &&
+      clip(-dz, az - minZ) && clip(dz, maxZ - az) && t0 <= t1;
+  }
+
+  // Route the cook around the hot-dog cart instead of sliding against its back.
+  function cookWaypoint(p, tx, tz) {
+    const leftX = -13.2, rightX = -8.8;
+    const sx = p.pos.x <= -11 ? leftX : rightX;
+    const behind = p.pos.z < -48.5;
+    const front = p.pos.z > -46.7;
+    const targetBehind = tz < -48.45;
+    const targetFront = tz > -46.55;
+    if (behind && !targetBehind) {
+      if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
+      return { x: sx, z: -45.9 };
+    }
+    if (front && targetBehind) {
+      if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
+      return { x: sx, z: -49.05 };
+    }
+    if (!behind && !front) {
+      // Beside the cart: follow the side lane until clear of the front/back.
+      if (tz > -46.3 && p.pos.z < -46.3) {
+        if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
+        return { x: sx, z: -45.9 };
+      }
+      if (tz < -48.7 && p.pos.z > -48.7) {
+        if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
+        return { x: sx, z: -49.05 };
+      }
+    }
+    if (segmentHitsCart(p.pos.x, p.pos.z, tx, tz)) {
+      if (Math.abs(p.pos.x - sx) > 0.12) return { x: sx, z: p.pos.z };
+    }
+    return null;
+  }
+
+  function moveCookToward(p, tx, tz, speed, dt) {
+    const dx = tx - p.pos.x, dz = tz - p.pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const step = Math.max(0.02, speed * dt);
+    const offsets = [0, 0.55, -0.55, 1.05, -1.05, 1.55, -1.55, 2.1, -2.1];
+    for (const a of offsets) {
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const nx = (dx / dist) * ca - (dz / dist) * sa;
+      const nz = (dx / dist) * sa + (dz / dist) * ca;
+      let px = p.pos.x + nx * step, pz = p.pos.z + nz * step;
+      if (world.isBlocked(px, pz, 0.32)) continue;
+      if (pz < -53.4) continue;
+      const test = { x: px, z: pz };
+      world.constrainToWalkable(test, 0.32);
+      p.pos.x = test.x;
+      p.pos.z = test.z;
+      return true;
+    }
+    return false;
+  }
+
+  function navigateCookTo(p, tx, tz, speed, dt) {
+    const wp = cookWaypoint(p, tx, tz);
+    return wp ? moveCookToward(p, wp.x, wp.z, speed, dt) : moveCookToward(p, tx, tz, speed, dt);
+  }
+
+  function resetCookToStation(p, snap = true) {
+    cancelCooking();
+    if (snap) {
+      p.pos.set(COOK_STATION.x, world.groundHeightAt(COOK_STATION.x, COOK_STATION.z), COOK_STATION.z);
+      p.heading = COOK_STATION.heading;
+    }
+    p.cookState = 'station';
+    p.chaseTimer = 0;
+    p.attackTimer = 0;
+    p.attackCooldown = 0;
+    p.attackHit = false;
+    p.phoneTimer = 0;
+    p.phoneCalled = false;
+    p.phoneKeyTimer = 0;
+    p.carryingDog = false;
+    p.phoneMesh.visible = false;
+    p.handoffDog.visible = false;
+    p.spatula.visible = true;
+    p.human.root.position.copy(p.pos);
+    p.human.root.rotation.y = -p.heading;
+  }
+
+  function respawnCook(p) {
+    p.dead = false;
+    p.deadTime = 0;
+    p.health = 80;
+    p.human.dead = false;
+    p.human.deadTime = 0;
+    p.human.rig.rotation.set(0, 0, 0);
+    p.human.rig.position.set(0, 0, 0);
+    resetCookToStation(p, true);
+  }
+
+  function onCookDown(p) {
+    cancelCooking();
+    hotdogCart.serveTimer = 0;
+    hotdogCart.serveGiven = true;
+    if (hotdogCart.handoffDog) hotdogCart.handoffDog.visible = false;
+    hotdogCart.handoffDog = null;
+    p.cookState = 'station';
+    p.attackTimer = 0;
+    p.phoneMesh.visible = false;
+    p.handoffDog.visible = false;
+    p.spatula.visible = true;
+    p.carryingDog = false;
+    S.stealTimer = 0;
+    S.snatchMove = 0;
+  }
+
+  function resetHotdogSystem() {
+    const p = findCook();
+    if (p) {
+      if (p.dead) { respawnCook(p); }
+      resetCookToStation(p, true);
+    }
+    for (const slot of hotdogCart.slots) {
+      slot.state = 'cooked';
+      slot.pop = 0;
+    }
+    hotdogCart.serveTimer = 0;
+    hotdogCart.serveGiven = true;
+    hotdogCart.handoffDog = null;
+    hotdogCart.cookDoneTimer = 0;
+    hotdogCart.cookCooldown = 0;
+    hotdogCart.cooking = false;
+    hotdogCart.cookingSlot = -1;
+    hotdogCart.cookTime = 0;
+    S.hotdog = false;
+    S.hotdogSource = null;
+    S.hotdogBites = 0;
+    S.hotdogPending = false;
+    S.hotdogAction = 'none';
+    S.hotdogActionTimer = 0;
+    S.eating = false;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.stealTimer = 0;
+    S.stealWarned = false;
+    S.snatchSprint = 0;
+    S.snatchMove = 0;
+    playerHotDogMesh.visible = false;
+    playerHotDogMesh.scale.setScalar(0.8);
+  }
+
+  function updateHotdogCart(dt) {
+    for (let i = 0; i < HOTDOG_SLOTS.length; i++) {
+      const slot = hotdogCart.slots[i];
+      const dog = hotdogCart.dogs[i];
+      const raw = hotdogCart.raws[i];
+      const pos = HOTDOG_SLOTS[i];
+      const cooked = slot.state === 'cooked';
+      dog.visible = cooked;
+      raw.visible = slot.state === 'raw';
+      if (cooked) {
+        const pop = Math.max(0, slot.pop);
+        const sc = 0.78 * (1 + pop * 0.16);
+        dog.scale.set(sc, sc, sc);
+        dog.position.y = pos.y + pop * 0.06;
+        dog.rotation.z = pop * 0.2 * Math.sin(time * 20 + i);
+        if (pop <= 0) dog.rotation.z = 0;
+      }
+      if (slot.state === 'raw') {
+        raw.position.y = pos.y + Math.abs(Math.sin(time * 9 + i)) * 0.008;
+        raw.rotation.y = pos.rotY + Math.sin(time * 6.5 + i) * 0.06;
+      }
+      slot.pop = Math.max(0, slot.pop - dt * 3.2);
+    }
+    if (hotdogCart.cookCooldown > 0) hotdogCart.cookCooldown = Math.max(0, hotdogCart.cookCooldown - dt);
+    if (hotdogCart.cookDoneTimer > 0) hotdogCart.cookDoneTimer = Math.max(0, hotdogCart.cookDoneTimer - dt);
+    if (hotdogCart.serveTimer > 0) {
+      hotdogCart.serveTimer = Math.max(0, hotdogCart.serveTimer - dt);
+      if (!hotdogCart.serveGiven && hotdogCart.serveTimer <= 0.62) {
+        hotdogCart.serveGiven = true;
+        if (hotdogCart.handoffDog) hotdogCart.handoffDog.visible = false;
+        giveHotDogToPlayer('bought');
+      }
+      if (hotdogCart.serveTimer <= 0) {
+        hotdogCart.serveGiven = true;
+        if (hotdogCart.handoffDog) hotdogCart.handoffDog.visible = false;
+      }
+    }
+    if (hotdogCart.cooking) {
+      hotdogCart.cookTime += dt;
+      if (hotdogCart.cookTime >= hotdogCart.cookDuration) finishCooking();
+    }
+    const steam = hotdogCart.steam;
+    const steaming = hotdogCart.cooking || hotdogCart.cookDoneTimer > 0.35;
+    if (steam) {
+      steam.points.visible = steaming;
+      if (steaming) {
+        const attr = steam.geo.attributes.position;
+        for (let i = 0; i < steam.seed.length; i++) {
+          const s = steam.seed[i];
+          s.life += dt * s.speed;
+          if (s.life > 1) s.life -= 1;
+          attr.setXYZ(i,
+            HOTDOG_POS.x + s.ox + Math.sin(time * 1.6 + i) * 0.07,
+            1.84 + s.life * 0.9,
+            HOTDOG_POS.z + 0.3 + s.oz + Math.cos(time * 1.3 + i) * 0.05);
+        }
+        attr.needsUpdate = true;
+        steam.mat.opacity = 0.26 * (0.65 + 0.35 * Math.sin(time * 4));
+      } else {
+        steam.mat.opacity = 0;
+      }
+    }
+    const showHeld = S.hotdog && !currentVehicle && !S.swimming && !S.dead && !player.inVehicle;
+    if (playerHotDogMesh.visible !== showHeld) playerHotDogMesh.visible = showHeld;
+  }
+
+  function poseCook(p, dt, speed, running) {
+    const h = p.human;
+    const armR = h.parts.armR, armL = h.parts.armL, head = h.parts.headGroup;
+    const rig = h.rig, torso = h.parts.torsoGroup;
+    let k = Math.min(1, dt * 12);
+    if (p.cookState === 'station') {
+      if (hotdogCart.serveTimer > 0) {
+        k = Math.min(1, dt * 16);
+        armL.rotation.x += (1.5 - armL.rotation.x) * k;
+        armL.rotation.y += (-0.25 - armL.rotation.y) * k;
+        armL.rotation.z += (0.05 - armL.rotation.z) * k;
+        armR.rotation.x += (0.55 - armR.rotation.x) * k;
+        armR.rotation.y += (0.1 - armR.rotation.y) * k;
+        armR.rotation.z += (0.18 - armR.rotation.z) * k;
+        rig.rotation.x += (-0.06 - rig.rotation.x) * k;
+        head.rotation.x += ((0.05 + Math.sin(time * 5) * 0.05) - head.rotation.x) * k;
+        head.rotation.y += (0 - head.rotation.y) * k;
+      } else if (hotdogCart.cooking) {
+        const t = hotdogCart.cookTime;
+        const flip = Math.sin(t * 7.2);
+        const stir = Math.sin(t * 3.4);
+        armR.rotation.x += ((1.72 + flip * 0.30) - armR.rotation.x) * k;
+        armR.rotation.y += ((0.28 + stir * 0.20) - armR.rotation.y) * k;
+        armR.rotation.z += ((-0.12 + Math.cos(t * 7.2) * 0.14) - armR.rotation.z) * k;
+        armL.rotation.x += ((1.62 - flip * 0.24) - armL.rotation.x) * k;
+        armL.rotation.y += ((-0.30 - stir * 0.16) - armL.rotation.y) * k;
+        armL.rotation.z += ((0.14 - Math.cos(t * 5.6) * 0.12) - armL.rotation.z) * k;
+        rig.rotation.x += ((-0.18 + Math.sin(t * 3.2) * 0.035) - rig.rotation.x) * k;
+        rig.rotation.z = Math.sin(t * 2.4) * 0.025;
+        torso.rotation.y = Math.sin(t * 2.4) * 0.09;
+        head.rotation.x += ((0.2 + Math.sin(t * 5.2) * 0.05) - head.rotation.x) * k;
+        head.rotation.y = Math.sin(t * 2.4) * -0.06;
+      } else if (hotdogCart.cookDoneTimer > 0.12) {
+        k = Math.min(1, dt * 16);
+        const u = 1 - hotdogCart.cookDoneTimer / 1.0;
+        const hop = Math.abs(Math.sin(u * Math.PI * 2));
+        armR.rotation.x += (2.35 - armR.rotation.x) * k;
+        armR.rotation.y += (0.15 - armR.rotation.y) * k;
+        armR.rotation.z += (0.25 - armR.rotation.z) * k;
+        armL.rotation.x += (2.1 - armL.rotation.x) * k;
+        armL.rotation.y += (-0.2 - armL.rotation.y) * k;
+        armL.rotation.z += (-0.25 - armL.rotation.z) * k;
+        rig.position.y = hop * 0.07;
+        rig.rotation.x += (-0.02 - rig.rotation.x) * k;
+        head.rotation.x += (-0.08 - head.rotation.x) * k;
+        head.rotation.y += (0 - head.rotation.y) * k;
+      } else {
+        // Idle at the counter, watching the promenade.
+        armR.rotation.x += ((0.45 + Math.sin(time * 1.6) * 0.03) - armR.rotation.x) * k;
+        armR.rotation.y += (0.15 - armR.rotation.y) * k;
+        armR.rotation.z += (0.18 - armR.rotation.z) * k;
+        armL.rotation.x += ((0.42 + Math.sin(time * 1.6 + 1) * 0.03) - armL.rotation.x) * k;
+        armL.rotation.y += (-0.15 - armL.rotation.y) * k;
+        armL.rotation.z += (-0.18 - armL.rotation.z) * k;
+        rig.rotation.z = Math.sin(time * 1.4) * 0.012;
+        const dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+        const dist = Math.hypot(dx, dz);
+        let lookY = 0;
+        if (dist < 7) {
+          const ang = wrapAngle(Math.atan2(dx, -dz) - p.heading);
+          lookY = clamp(ang, -0.65, 0.65) * 0.65;
+        }
+        head.rotation.y += (lookY - head.rotation.y) * k;
+        head.rotation.x += (0.02 - head.rotation.x) * k;
+      }
+    } else if (p.cookState === 'chase') {
+      if (p.attackTimer > 0) {
+        const elapsed = 0.5 - p.attackTimer;
+        k = Math.min(1, dt * 26);
+        let rx, ry, rz;
+        if (elapsed < 0.16) { rx = 2.5; ry = 0.45; rz = 0.6; }
+        else if (elapsed < 0.3) { rx = 1.25; ry = -0.25; rz = -0.25; }
+        else { rx = 0.9; ry = 0.2; rz = 0.2; }
+        armR.rotation.x += (rx - armR.rotation.x) * k;
+        armR.rotation.y += (ry - armR.rotation.y) * k;
+        armR.rotation.z += (rz - armR.rotation.z) * k;
+        armL.rotation.x += (0.6 - armL.rotation.x) * k;
+        torso.rotation.y += ((elapsed < 0.16 ? 0.35 : -0.35) - torso.rotation.y) * k;
+        head.rotation.y += (0 - head.rotation.y) * Math.min(1, dt * 10);
+      } else {
+        k = Math.min(1, dt * 14);
+        armR.rotation.x += ((0.85 + Math.sin(h.phase) * 0.22) - armR.rotation.x) * k;
+        armR.rotation.y += (0.25 - armR.rotation.y) * k;
+        armR.rotation.z += (0.25 - armR.rotation.z) * k;
+      }
+    } else if (p.cookState === 'phone') {
+      k = Math.min(1, dt * 16);
+      const tap = Math.sin(time * 18) * 0.08;
+      armR.rotation.x += (2.35 - armR.rotation.x) * k;
+      armR.rotation.y += (0.25 - armR.rotation.y) * k;
+      armR.rotation.z += (-0.42 - armR.rotation.z) * k;
+      armL.rotation.x += ((1.45 + tap) - armL.rotation.x) * k;
+      armL.rotation.y += (-0.55 - armL.rotation.y) * k;
+      armL.rotation.z += (0.35 - armL.rotation.z) * k;
+      head.rotation.x += (-0.05 - head.rotation.x) * k;
+      head.rotation.y += (0 - head.rotation.y) * k;
+      rig.rotation.x += (-0.04 - rig.rotation.x) * k;
+      rig.rotation.z = Math.sin(time * 1.6) * 0.03;
+    } else if (p.cookState === 'return') {
+      k = Math.min(1, dt * 14);
+      armR.rotation.x += ((0.9 + Math.sin(h.phase) * 0.22) - armR.rotation.x) * k;
+      if (p.carryingDog) {
+        armL.rotation.x += (1.25 - armL.rotation.x) * k;
+        armL.rotation.y += (-0.28 - armL.rotation.y) * k;
+        armL.rotation.z += (-0.22 - armL.rotation.z) * k;
+      }
+    }
+  }
+
+  function updateCook(p, dt) {
+    let speed = 0, running = false;
+    if (p.cookState === 'station') {
+      const dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+      if (hotdogCart.serveTimer > 0) {
+        p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 6));
+      } else {
+        p.heading = lerpAngle(p.heading, COOK_STATION.heading, Math.min(1, dt * 5));
+      }
+      const hasEmpty = hotdogCart.slots.some((s) => s.state === 'empty');
+      if (!hotdogCart.cooking && hasEmpty && hotdogCart.serveTimer <= 0 &&
+          hotdogCart.cookDoneTimer <= 0.12 && hotdogCart.cookCooldown <= 0) {
+        startCooking();
+      }
+      if (hotdogCart.cooking) {
+        p.sizzleTimer = (p.sizzleTimer || 0) - dt;
+        if (p.sizzleTimer <= 0) {
+          p.sizzleTimer = 0.36 + Math.random() * 0.2;
+          const d = Math.hypot(player.pos.x - HOTDOG_POS.x, player.pos.z - HOTDOG_POS.z);
+          if (d < 18) audio.noise(0.15, 0.016, 4200, 'highpass', 0.7);
+        }
+      }
+    } else if (p.cookState === 'chase') {
+      p.chaseTimer -= dt;
+      S.stealTimer = Math.max(0, p.chaseTimer);
+      if (!S.stealWarned && p.chaseTimer <= 4.6 && p.chaseTimer > 0) {
+        S.stealWarned = true;
+        toast('Cuisinier', 'Rends-le dans 5 secondes ou j’appelle la police !', 2400);
+      }
+      if (p.chaseTimer <= 0) {
+        startCookPhone(p);
+      } else {
+        const dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 9));
+        if (p.attackTimer > 0) {
+          p.attackTimer = Math.max(0, p.attackTimer - dt);
+          const elapsed = 0.5 - p.attackTimer;
+          if (!p.attackHit && elapsed >= 0.26) {
+            p.attackHit = true;
+            if (!currentVehicle && !S.dead && dist < 2.2) cookAttackLand(p);
+          }
+        } else {
+          p.attackCooldown = Math.max(0, p.attackCooldown - dt);
+          if (dist > 1.35) {
+            const moved = navigateCookTo(p, player.pos.x, player.pos.z, 4.8, dt);
+            if (moved) { speed = 4.8; running = true; }
+          }
+          if (dist < 2.15 && p.attackCooldown <= 0) {
+            p.attackTimer = 0.5;
+            p.attackCooldown = 1.05;
+            p.attackHit = false;
+            audio.noise(0.12, 0.08, 500, 'bandpass', 1.0);
+          }
+        }
+      }
+    } else if (p.cookState === 'phone') {
+      p.phoneTimer -= dt;
+      const dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 2 && dist < 25) {
+        p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 2.5));
+      }
+      p.phoneKeyTimer -= dt;
+      if (p.phoneKeyTimer <= 0) {
+        p.phoneKeyTimer = 0.26;
+        audio.phoneKey(String(1 + Math.floor(Math.random() * 9)));
+      }
+      if (!p.phoneCalled && p.phoneTimer <= 1.9) {
+        p.phoneCalled = true;
+        addWanted(1);
+        S.copSpawnTimer = Math.min(S.copSpawnTimer, 0.4);
+        toast('LCPD', 'Appel reçu — la police arrive sur les lieux.', 3000);
+        audio.blip();
+      }
+      if (p.phoneTimer <= 0) {
+        p.phoneMesh.visible = false;
+        p.spatula.visible = true;
+        p.cookState = 'return';
+      }
+    } else if (p.cookState === 'return') {
+      const dx = COOK_STATION.x - p.pos.x, dz = COOK_STATION.z - p.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.38) {
+        p.pos.set(COOK_STATION.x, world.groundHeightAt(COOK_STATION.x, COOK_STATION.z), COOK_STATION.z);
+        p.heading = COOK_STATION.heading;
+        p.cookState = 'station';
+        if (p.carryingDog) {
+          p.carryingDog = false;
+          p.handoffDog.visible = false;
+          addCookedHotDog();
+        }
+      } else {
+        const moved = navigateCookTo(p, COOK_STATION.x, COOK_STATION.z, 4.9, dt);
+        if (moved) { speed = 4.9; running = true; }
+        p.heading = lerpAngle(p.heading, Math.atan2(dx, -dz), Math.min(1, dt * 9));
+      }
+    }
+    if (p.cookState !== 'phone' && p.cookState !== 'station') {
+      world.constrainToWalkable(p.pos, 0.32);
+      world.resolveColliders(p.pos, 0.32);
+    } else if (p.cookState === 'station') {
+      p.pos.x = COOK_STATION.x;
+      p.pos.z = COOK_STATION.z;
+    }
+    p.pos.y = world.groundHeightAt(p.pos.x, p.pos.z);
+    p.human.root.position.copy(p.pos);
+    p.human.root.rotation.y = -p.heading;
+    animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
+    poseCook(p, dt, speed, running);
+  }
 
   // -------------------------------------------------------------------------
   // Temp objects
@@ -438,7 +1278,18 @@ function boot() {
   }
 
   function updatePeds(dt) {
+    updateHotdogCart(dt);
     for (const p of peds) {
+      if (p.kind === 'cook') {
+        if (p.dead) {
+          animateHumanoid(p.human, { speed: 0, dt, time });
+          p.deadTime += dt;
+          if (p.deadTime > 7) respawnCook(p);
+          continue;
+        }
+        updateCook(p, dt);
+        continue;
+      }
       if (p.dead) {
         animateHumanoid(p.human, { speed: 0, dt, time });
         p.deadTime += dt;
@@ -455,10 +1306,6 @@ function boot() {
         speed = 4.1; running = true;
       } else if (p.wait > 0) {
         p.wait -= dt;
-      } else if (p.kind === 'cook') {
-        // le cuisinier reste à son poste et cuisine en boucle
-        p.cookPhase += dt * 2.6;
-        p.cookAngry = Math.max(0, p.cookAngry - dt);
       } else {
         const wp = p.route[p.wpIndex];
         const dx = wp.x - p.pos.x, dz = wp.z - p.pos.z;
@@ -481,15 +1328,6 @@ function boot() {
       p.human.root.position.copy(p.pos);
       p.human.root.rotation.y = -p.heading;
       animateHumanoid(p.human, { speed, running, aiming: false, grounded: true, dt, time });
-      if (p.kind === 'cook') {
-        const h = p.human;
-        const arm = h.parts.armR;
-        const angry = p.cookAngry > 0;
-        const target = angry ? (Math.sin(time * 6) * 1.0 + 0.6) : Math.sin(p.cookPhase) * 0.9;
-        arm.rotation.x += (target - arm.rotation.x) * 0.18;
-        h.parts.armL.rotation.x += (-0.15 - h.parts.armL.rotation.x) * 0.18;
-        h.rig.rotation.z = Math.sin(p.cookPhase * 0.6) * 0.02;
-      }
     }
   }
 
@@ -515,6 +1353,7 @@ function boot() {
     audio.hit();
     if (p.health <= 0) {
       p.dead = true; p.deadTime = 0; p.human.dead = true;
+      if (p.kind === 'cook') onCookDown(p);
       addWanted(1);
       if (time - S.lastPedCrimeToast > 3) {
         S.lastPedCrimeToast = time;
@@ -802,6 +1641,7 @@ function boot() {
     S.dead = true; S.deaths++; S.deathTimer = 2.9;
     S.swimming = false;
     S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
+    resetHotdogSystem();
     player.inVehicle = false;
     audio.death(); audio.updateEngine(false, 0, 0); audio.updateSiren(false, 0);
     if (currentVehicle) {
@@ -831,6 +1671,7 @@ function boot() {
     player.pos.set(SPAWN.x, world.groundHeightAt(SPAWN.x, SPAWN.z), SPAWN.z);
     S.swimming = false;
     S.oxygen = OXYGEN_MAX; S.drowning = false; S.drownToast = false; S.drownHitTimer = 0;
+    resetHotdogSystem();
     player.heading = SPAWN.heading; player.vy = 0; player.grounded = true; player.inVehicle = false;
     releasePlayerFromVehicle();
     player.human.dead = false; player.human.root.visible = true;
@@ -900,7 +1741,7 @@ function boot() {
         obj = obj.parent;
       }
       if (ent) {
-        if (ent.kind === 'ped') { damagePed(ent, 45 + Math.random() * 20); showHitMarker(); }
+        if (ent.kind === 'ped' || ent.kind === 'cook') { damagePed(ent, 45 + Math.random() * 20); showHitMarker(); }
         else if (ent.human) { damageEnemy(ent, 42 + Math.random() * 22); showHitMarker(); }
         else { damageVehicleByBullet(ent, 11 + Math.random() * 7); showHitMarker(); }
       }
@@ -1297,14 +2138,31 @@ function boot() {
     mx += joy.x; mz += joy.y;
     const mlen = Math.hypot(mx, mz);
     if (mlen > 1) { mx /= mlen; mz /= mlen; }
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    if (S.snatchSprint > 0) S.snatchSprint = Math.max(0, S.snatchSprint - dt);
+    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || S.snatchSprint > 0;
     player.sprinting = sprint && (Math.abs(mx) + Math.abs(mz) > 0.1);
 
     const fwdX = Math.sin(cameraYaw), fwdZ = -Math.cos(cameraYaw);
     const rightX = Math.cos(cameraYaw), rightZ = Math.sin(cameraYaw);
-    const moveX = fwdX * mz + rightX * mx;
-    const moveZ = fwdZ * mz + rightZ * mx;
-    const mag = Math.hypot(moveX, moveZ);
+    let moveX = fwdX * mz + rightX * mx;
+    let moveZ = fwdZ * mz + rightZ * mx;
+    let mag = Math.hypot(moveX, moveZ);
+    let snatchWindup = false;
+    if (S.snatchMove > 0) {
+      const before = S.snatchMove;
+      S.snatchMove = Math.max(0, S.snatchMove - dt);
+      if (before > 0.55) {
+        // Brief wind-up: face the counter and grab the hot dog.
+        snatchWindup = true;
+        player.heading = Math.atan2(-S.snatchDir.x, S.snatchDir.z);
+        moveX = 0; moveZ = 0; mag = 0;
+        player.sprinting = false;
+      } else {
+        // Bolt away from the stand.
+        moveX = S.snatchDir.x; moveZ = S.snatchDir.z; mag = 1;
+        player.sprinting = true;
+      }
+    }
     const moving = mag > 0.08;
 
     // --- Nage : surface, plongée et exploration sous-marine ---
@@ -1322,6 +2180,8 @@ function boot() {
       }
     }
     if (S.swimming) {
+      S.eating = false;
+      S.snatchMove = 0;
       // Retour en marche dès qu'on atteint le bord / le petit fond.
       if (!waterInfo.inWater || waterInfo.depth <= 1.12) {
         S.swimming = false;
@@ -1389,7 +2249,8 @@ function boot() {
 
     const speed = player.sprinting ? 7.0 : 4.2;
     if (moving) {
-      player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 12));
+      if (S.snatchMove > 0 && !snatchWindup) player.heading = Math.atan2(moveX, -moveZ);
+      else player.heading = lerpAngle(player.heading, Math.atan2(moveX, -moveZ), Math.min(1, dt * 12));
       const sp = speed * Math.min(1, mag) * (S.reloading ? 0.82 : 1);
       const dirX = moveX / (mag || 1), dirZ = moveZ / (mag || 1);
       const stepDist = sp * dt;
@@ -1437,26 +2298,14 @@ function boot() {
     if (wantFire && S.shootTimer <= 0) fireWeapon();
     if (S.reloading) { S.reloadTimer -= dt; if (S.reloadTimer <= 0) finishReload(); }
 
+    updateHotdogOnFoot(dt);
     player.human.root.position.copy(player.pos);
     player.human.root.rotation.y = -player.heading;
     animateHumanoid(player.human, {
       speed: moving ? speed * Math.min(1, mag) : 0, running: player.sprinting && moving, aiming,
       grounded: player.grounded, vy: player.vy, dt, time, recoil: S.recoil,
     });
-    // animation hot-dog : recevoir / voler / manger
-    if (S.hotdogTimer > 0) {
-      S.hotdogTimer = Math.max(0, S.hotdogTimer - dt);
-      const h = player.human;
-      const armR = h.parts.armR;
-      if (S.hotdogPhase === 'eat') {
-        armR.rotation.x += ((0.95 + Math.sin((1 - S.hotdogTimer / 0.9) * 3.14) * 0.3) - armR.rotation.x) * 0.25;
-        armR.rotation.z += (0.2 - armR.rotation.z) * 0.25;
-      } else {
-        armR.rotation.x += ((-0.85) - armR.rotation.x) * 0.25;
-        armR.rotation.z += (0.0 - armR.rotation.z) * 0.25;
-      }
-      h.parts.armL.rotation.x += ((-0.25) - h.parts.armL.rotation.x) * 0.25;
-    }
+    applyPlayerHotdogPose(dt);
     S.recoil *= Math.max(0, 1 - dt * 12);
     S.flash = Math.max(0, S.flash - dt * 1.8);
     S.throttleSmoothed += (0 - S.throttleSmoothed) * Math.min(1, dt * 6);
@@ -1502,6 +2351,11 @@ function boot() {
   function enterVehicle(v) {
     if (!v || v === currentVehicle || !canPlay() || vehicleTransition) return;
     clearInputs();
+    // Interrupt eating / snatch wind-up when hopping into a car.
+    if (S.eating) { S.eating = false; S.eatTimer = 0; S.eatBiteDone = false; }
+    S.hotdogAction = 'none';
+    S.hotdogActionTimer = 0;
+    S.snatchMove = 0;
     const h = v.heading;
     const rx = Math.cos(h), rz = Math.sin(h);
     const lat = (player.pos.x - v.pos.x) * rx + (player.pos.z - v.pos.z) * rz;
@@ -1643,34 +2497,78 @@ function boot() {
     if (currentVehicle) { exitVehicle(); return; }
     // stand de hot-dogs
     const dx = player.pos.x - HOTDOG_POS.x, dz = player.pos.z - HOTDOG_POS.z;
-    if (Math.hypot(dx, dz) < 4.0) { interactHotDog(); return; }
+    if (Math.hypot(dx, dz) < 4.2) { interactHotDog(); return; }
     const v = S.nearVehicle || findNearestVehicle(4.2);
+    if (S.hotdog && !S.hotdogPending && !v) { beginEatHotDog(); return; }
     if (v) enterVehicle(v);
   }
 
-  function interactHotDog() {
-    if (S.hotdog) { eatHotDog(); return; }
-    const cook = peds.find((p) => p.kind === 'cook' && !p.dead);
-    const closeToCook = cook && Math.hypot(player.pos.x - cook.pos.x, player.pos.z - cook.pos.z) < 3.0;
-    if (S.money >= HOTDOG_COST && closeToCook) {
-      S.money -= HOTDOG_COST;
-      S.hotdog = true; S.hotdogTimer = 1.0; S.hotdogPhase = 'receive';
-      if (cook) cook.cookAngry = 0;
-      toast('Hot dog', 'Hot dog acheté — ' + HOTDOG_COST + ' $', 2000);
-    } else if (closeToCook) {
-      S.hotdog = true; S.hotdogTimer = 1.0; S.hotdogPhase = 'snatch';
-      if (cook) { cook.cookAngry = 3.5; addWanted(1); }
-      toast('Hot dog', 'Volé ! Le cuisinier crie au voleur.', 2000);
-    } else {
-      toast('Hot dog', 'Approchez le cuisinier (' + HOTDOG_COST + ' $).', 2000);
-    }
+  function buyHotDog(p) {
+    if (removeCookedHotDog() < 0) return;
+    S.money -= HOTDOG_COST;
+    S.hotdogPending = true;
+    hotdogCart.serveTimer = 1.05;
+    hotdogCart.serveGiven = false;
+    hotdogCart.handoffDog = p.handoffDog;
+    if (p.handoffDog) p.handoffDog.visible = true;
+    audio.uiClick();
+    toast('Cuisinier', 'Voilà ! Un hot-dog bien chaud, 25 $.', 1900);
   }
 
-  function eatHotDog() {
-    if (!S.hotdog) return;
-    S.hotdog = false; S.hotdogTimer = 0.9; S.hotdogPhase = 'eat';
-    player.health = Math.min(100, player.health + 15);
-    toast('Hot dog', 'Miam ! Santé +15', 1600);
+  function stealHotDog(p) {
+    if (removeCookedHotDog() < 0) return;
+    S.hotdog = true;
+    S.hotdogBites = 0;
+    S.hotdogSource = 'stolen';
+    S.hotdogPending = false;
+    S.eating = false;
+    S.eatTimer = 0;
+    S.eatBiteIndex = 0;
+    S.eatBiteDone = false;
+    S.hotdogAction = 'snatch';
+    S.hotdogActionTimer = 0.75;
+    S.hotdogActionDuration = 0.75;
+    let dx = player.pos.x - p.pos.x, dz = player.pos.z - p.pos.z;
+    let d = Math.hypot(dx, dz);
+    if (d < 0.01) { dx = 0; dz = 1; d = 1; }
+    S.snatchDir.x = dx / d;
+    S.snatchDir.z = dz / d;
+    S.snatchMove = 0.75;
+    S.snatchSprint = 1.8;
+    startCookChase(p);
+    audio.blip();
+    toast('Hot dog', 'Volé ! Le cuisinier vous poursuit — rendez-lui dans 10 s.', 3400);
+  }
+
+  function interactHotDog() {
+    if (S.hotdogPending || hotdogCart.serveTimer > 0) return;
+    const p = findCook();
+    if (!p || p.dead) {
+      toast('Hot dog', 'Le cuisinier n’est pas là.', 1800);
+      return;
+    }
+    if (S.hotdog) {
+      if (S.hotdogSource === 'stolen' && S.stealTimer > 0) { returnStolenHotDog(); return; }
+      beginEatHotDog();
+      return;
+    }
+    const distCook = Math.hypot(player.pos.x - p.pos.x, player.pos.z - p.pos.z);
+    const closeToCook = distCook < 3.6;
+    const hasStock = hotdogCart.slots.some((s) => s.state === 'cooked');
+    if (p.cookState !== 'station') {
+      toast('Hot dog', 'Le cuisinier est occupé !', 1800);
+      return;
+    }
+    if (!hasStock) {
+      toast('Hot dog', hotdogCart.cooking ? 'Le cuisinier prépare les hot-dogs…' : 'Plus de hot-dogs pour le moment.', 2000);
+      return;
+    }
+    if (!closeToCook) {
+      toast('Hot dog', 'Approchez du comptoir pour commander (25 $).', 2000);
+      return;
+    }
+    if (S.money >= HOTDOG_COST) buyHotDog(p);
+    else stealHotDog(p);
   }
 
   function collideCurrentVehicle(dt) {
@@ -2133,15 +3031,36 @@ function boot() {
     let prompt = '', promptExtra = false;
     if (!S.dead && !S.overlayOpen && !S.phoneOpen) {
       const dxh = player.pos.x - HOTDOG_POS.x, dzh = player.pos.z - HOTDOG_POS.z;
-      const nearCart = Math.hypot(dxh, dzh) < 4.0;
-      if (nearCart) {
-        if (S.hotdog) prompt = 'Manger le hot-dog';
-        else prompt = 'Hot-dog — ' + HOTDOG_COST + ' $';
-        promptExtra = true;
+      const nearCart = Math.hypot(dxh, dzh) < 4.2;
+      if (nearCart && !inV) {
+        const cook = findCook();
+        const serving = S.hotdogPending || hotdogCart.serveTimer > 0;
+        if (serving) {
+          prompt = 'Service en cours…'; promptExtra = false;
+        } else if (S.hotdog) {
+          if (S.hotdogSource === 'stolen' && S.stealTimer > 0) {
+            prompt = 'Rendre le hot-dog au cuisinier'; promptExtra = true;
+          } else {
+            prompt = 'Manger le hot-dog'; promptExtra = true;
+          }
+        } else if (!cook || cook.dead) {
+          prompt = 'Le cuisinier n’est pas là'; promptExtra = false;
+        } else if (cook.cookState !== 'station') {
+          prompt = 'Le cuisinier est occupé'; promptExtra = false;
+        } else if (!hotdogCart.slots.some((s) => s.state === 'cooked')) {
+          prompt = hotdogCart.cooking ? 'Hot-dog en préparation…' : 'Plus de hot-dogs'; promptExtra = false;
+        } else if (Math.hypot(player.pos.x - cook.pos.x, player.pos.z - cook.pos.z) >= 3.6) {
+          prompt = 'Approchez du comptoir'; promptExtra = false;
+        } else if (S.money >= HOTDOG_COST) {
+          prompt = `Acheter un hot-dog — ${HOTDOG_COST} $`; promptExtra = true;
+        } else {
+          prompt = 'Voler le hot-dog'; promptExtra = true;
+        }
       } else if (!inV) {
         const nv = findNearestVehicle(4.2);
         S.nearVehicle = nv;
         if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
+        else if (S.hotdog && !S.hotdogPending) { prompt = 'Manger le hot-dog'; promptExtra = true; }
       } else if (currentVehicle && !vehicleTransition && Math.abs(currentVehicle.speed) < 2.5) {
         prompt = 'Exit vehicle';
         promptExtra = true;
@@ -2890,6 +3809,7 @@ function boot() {
     get taxi() { return taxi; },
     get enemies() { return enemies; },
     get peds() { return peds; },
+    get hotdogCart() { return hotdogCart; },
     get parked() { return parked; },
     get traffic() { return traffic; },
     get sinkingVehicles() { return sinkingVehicles; },
