@@ -7,8 +7,8 @@
     <meta name="description" content="Liberty City: Shore Leave — a fan-made 3D open-world action game inspired by GTA IV." />
     <title>Liberty City: Shore Leave</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0d10'/%3E%3Ctext x='32' y='46' font-family='Impact,Arial Narrow,sans-serif' font-size='40' text-anchor='middle' fill='%23f2c45f'%3ELC%3C/text%3E%3C/svg%3E" />
-    <script type="module" crossorigin src="./assets/index-CNblJe4M.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CyVKLvbO.css">
+    <script type="module" crossorigin src="./assets/index-D6nigXTl.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BIaK92P4.css">
   </head>
   <body>
     <div id="app">
@@ -67,7 +67,8 @@
         </div>
 
         <div id="interact-prompt" class="hidden">
-          <kbd>E</kbd><span id="interact-text">Enter vehicle</span>
+          <kbd id="interact-key">E</kbd><span id="interact-text">Enter vehicle</span>
+          <span id="interact-extra" class="hidden"><i>·</i> <kbd>G</kbd> Hood <kbd>T</kbd> Trunk</span>
         </div>
 
         <div id="hint-bar">
@@ -75,12 +76,61 @@
           <span><kbd>Mouse</kbd> Look</span>
           <span><kbd>E</kbd> Vehicle</span>
           <span><kbd>F</kbd> Shoot</span>
-          <span><kbd>Shift</kbd> Run</span>
-          <span><kbd>Space</kbd> Jump / Brake</span>
+          <span><kbd>Tab</kbd> Phone</span>
+          <span><kbd>T / G</kbd> Trunk / Hood</span>
         </div>
 
         <button id="pause-btn" aria-label="Pause game" title="Pause (Esc)"><span></span><span></span></button>
         <div id="hit-marker"></div>
+      </div>
+
+      <!-- ========================= OLD PHONE ========================= -->
+      <div id="phone-overlay" class="hidden" aria-hidden="true">
+        <div id="old-phone" role="dialog" aria-label="Old mobile phone">
+          <div class="phone-antenna"></div>
+          <div class="phone-top">
+            <div class="phone-speaker"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="phone-brand">BADGER <span>M2</span></div>
+          </div>
+          <div class="phone-screen">
+            <div class="phone-status">
+              <span class="phone-signal"><i></i><i></i><i></i><i></i></span>
+              <span class="phone-carrier">BADGER</span>
+              <span id="phone-clock">17:42</span>
+              <span class="phone-battery"><i></i></span>
+            </div>
+            <div class="phone-title" id="phone-title">MENU</div>
+            <div class="phone-content" id="phone-content"></div>
+            <div class="phone-soft"><span id="phone-soft-left">EXIT</span><span id="phone-soft-right">SELECT</span></div>
+          </div>
+          <div class="phone-controls">
+            <button type="button" class="phone-softkey" id="phone-left">EXIT</button>
+            <div class="phone-dpad">
+              <button type="button" data-phone-nav="up" aria-label="Up">▲</button>
+              <button type="button" data-phone-nav="left" aria-label="Left">◀</button>
+              <button type="button" data-phone-nav="ok" class="dpad-ok" aria-label="Select">OK</button>
+              <button type="button" data-phone-nav="right" aria-label="Right">▶</button>
+              <button type="button" data-phone-nav="down" aria-label="Down">▼</button>
+            </div>
+            <button type="button" class="phone-softkey" id="phone-right">SELECT</button>
+          </div>
+          <div class="phone-keypad" id="phone-keypad">
+            <button type="button" data-key="1"><b>1</b><small>&nbsp;</small></button>
+            <button type="button" data-key="2"><b>2</b><small>ABC</small></button>
+            <button type="button" data-key="3"><b>3</b><small>DEF</small></button>
+            <button type="button" data-key="4"><b>4</b><small>GHI</small></button>
+            <button type="button" data-key="5"><b>5</b><small>JKL</small></button>
+            <button type="button" data-key="6"><b>6</b><small>MNO</small></button>
+            <button type="button" data-key="7"><b>7</b><small>PQRS</small></button>
+            <button type="button" data-key="8"><b>8</b><small>TUV</small></button>
+            <button type="button" data-key="9"><b>9</b><small>WXYZ</small></button>
+            <button type="button" data-key="*"><b>✱</b><small>&nbsp;</small></button>
+            <button type="button" data-key="0"><b>0</b><small>+</small></button>
+            <button type="button" data-key="#"><b>#</b><small>&nbsp;</small></button>
+          </div>
+          <div class="phone-foot"><span></span><span></span><span></span></div>
+        </div>
+        <div class="phone-hint"><kbd>↑</kbd><kbd>↓</kbd> Browse <span>·</span> <kbd>Enter</kbd> Select <span>·</span> <kbd>Esc</kbd> Close <span>·</span> Mouse &amp; touch work too</div>
       </div>
 
       <!-- ======================== TOUCH CONTROLS ======================== -->
@@ -89,6 +139,7 @@
           <div id="joystick-knob"></div>
         </div>
         <div id="touch-buttons">
+          <button id="btn-phone" class="touch-btn" type="button">PHONE</button>
           <button id="btn-fire" class="touch-btn" type="button">FIRE</button>
           <button id="btn-jump" class="touch-btn" type="button">JUMP</button>
           <button id="btn-enter" class="touch-btn primary" type="button">ENTER</button>
@@ -123,7 +174,9 @@
             <div><kbd>Shift</kbd><span>Sprint</span></div>
             <div><kbd>Space</kbd><span>Jump / Handbrake</span></div>
             <div><kbd>R</kbd><span>Reload</span></div>
+            <div><kbd>Tab / Q</kbd><span>Old phone menu</span></div>
             <div><kbd>H / M</kbd><span>Horn / Mute</span></div>
+            <div><kbd>T / G</kbd><span>Open trunk / hood</span></div>
           </div>
         </div>
         <div class="start-credit">
@@ -143,7 +196,7 @@
             <button id="restart-btn" type="button" class="ghost">Restart Game</button>
           </div>
           <div class="pause-controls">
-            <span><kbd>WASD</kbd> Move</span><span><kbd>E</kbd> Vehicle</span><span><kbd>F</kbd> Shoot</span><span><kbd>R</kbd> Reload</span><span><kbd>Space</kbd> Jump / Brake</span><span><kbd>M</kbd> Sound</span>
+            <span><kbd>WASD</kbd> Move</span><span><kbd>E</kbd> Vehicle</span><span><kbd>F</kbd> Shoot</span><span><kbd>R</kbd> Reload</span><span><kbd>Tab</kbd> Phone</span><span><kbd>T / G</kbd> Trunk / Hood</span><span><kbd>Space</kbd> Jump / Brake</span><span><kbd>M</kbd> Sound</span>
           </div>
         </div>
       </div>
