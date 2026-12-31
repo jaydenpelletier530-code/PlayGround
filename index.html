@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0a120e">
+  <meta name="description" content="Minecraft : La Légende de Steve aux Yeux Blancs — une aventure survie 3D dans un monde de mille milliards de blocs.">
+  <title>Minecraft — La Légende de Steve aux Yeux Blancs</title>
+  <link rel="preload" href="assets/fonts/press-start-2p.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/rubik-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" data-mode="loading">
+  <canvas id="scene" aria-label="Monde 3D de Minecraft : la clairière du camp et le portail de l'Aube"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
+  <div id="water-overlay" aria-hidden="true"></div>
+  <div id="damage-overlay" aria-hidden="true"></div>
+  <div id="dawn-overlay" aria-hidden="true"></div>
+
+  <!-- ============================== LOADING ============================== -->
+  <section id="loading" aria-live="polite">
+    <div class="loading-inner">
+      <div class="loading-mark"><span></span><span></span><span></span><span></span></div>
+      <div class="loading-title">MINECRAFT</div>
+      <div class="loading-sub">LA LÉGENDE DE STEVE AUX YEUX BLANCS</div>
+      <div class="loading-bar"><div id="loading-fill"></div></div>
+      <div class="loading-step" id="loading-step">Ouverture des portes du monde…</div>
+    </div>
+  </section>
+
+  <!-- ============================== MAIN MENU ============================== -->
+  <section id="menu" class="screen hidden" aria-label="Menu principal">
+    <div class="menu-shade" aria-hidden="true"></div>
+    <header class="menu-top">
+      <div class="brand-line"><span class="pixel-cube"></span><span>BLOCKVEIL <i>FAN AVENTURE 3D</i></span></div>
+      <div class="menu-top-right">
+        <span class="top-chip"><i class="live-dot"></i> MONDE 01 · SAUVEGARDE LOCALE</span>
+      </div>
+    </header>
+
+    <div class="menu-content">
+      <div class="hero">
+        <div class="eyebrow"><span class="eyebrow-dash"></span> UNE AVENTURE SURVIE EN 3D</div>
+        <h1 class="logo" aria-label="Minecraft : La Légende de Steve aux Yeux Blancs">
+          <span class="logo-main">MINECRAFT</span>
+          <span class="logo-sub">LA LÉGENDE DE STEVE AUX YEUX BLANCS</span>
+        </h1>
+        <p class="hero-line">1 000 000 000 000 de blocs.<br><em>Une seule aube à sauver.</em></p>
+        <p class="hero-text">Le monde est vaste, la prairie est vivante et la nuit n’attend pas. Avec <strong>Steve aux Yeux Blancs</strong>, façonnez la clairière, chassez pour survivre et rallumez le portail avant que les Ombres ne dévorent tout.</p>
+        <div class="hero-chips" aria-label="Contenu de l'aventure">
+          <span><b>5</b> chapitres</span>
+          <span><b>3</b> animaux 3D</span>
+          <span><b>3</b> créatures nocturnes</span>
+          <span><b>∞</b> jours de survie</span>
+        </div>
+        <div class="menu-actions">
+          <button id="btn-play" class="btn btn-primary btn-xl" aria-label="Play">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+            <span class="play-label">JOUER — MODE SURVIE</span>
+          </button>
+          <button id="btn-story" class="btn btn-ghost" type="button">L’HISTOIRE</button>
+          <button id="btn-help" class="btn btn-ghost" type="button">COMMANDES</button>
+        </div>
+        <p id="continue-note" class="continue-note hidden"></p>
+      </div>
+
+      <aside class="menu-side" aria-label="Le gardien et le monde">
+        <div class="guardian-card">
+          <div class="guardian-portrait"><img id="menu-face" alt="Portrait de Steve aux yeux blancs" width="96" height="96"></div>
+          <div class="guardian-copy">
+            <small>VOTRE ALLIÉ</small>
+            <b>Steve aux Yeux Blancs</b>
+            <p>« Je suis Steve. Enfin… ce qu’il reste de lui quand la nuit tombe. Reste près de moi, je te couvre. »</p>
+          </div>
+          <span class="guardian-glow" aria-hidden="true"></span>
+        </div>
+        <div class="world-card">
+          <div class="world-row"><span>UNIVERS</span><b>1 000 000 000 000</b><small>de blocs à explorer</small></div>
+          <div class="world-sep"></div>
+          <div class="world-row"><span>OBJECTIF</span><b>Rallumer l’Aube</b><small>8 éclats · 1 portail</small></div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="menu-foot">
+      <span>Fan game 3D original · Three.js · Monde généré à chaque aventure</span>
+      <span class="foot-right">CONSEIL : PARLEZ À STEVE <kbd>E</kbd></span>
+    </footer>
+  </section>
+
+  <!-- ============================== HUD ============================== -->
+  <section id="hud" class="hidden" aria-hidden="true">
+    <div id="hud-top-left">
+      <div class="brand-mini"><span class="pixel-cube"></span> MINECRAFT <span class="mode-pill">SURVIE</span></div>
+      <div id="time-chip" class="chip">
+        <span id="time-icon" class="time-icon sun"></span>
+        <b id="day-label">Jour 1</b><span class="dot-sep">·</span><span id="clock-label">08:10</span>
+        <span id="phase-pill" class="phase-pill">Matin</span>
+      </div>
+      <div id="quest-card" class="panel">
+        <div class="quest-kicker"><span id="quest-chapter">CHAPITRE I</span><span id="quest-step">1 / 5</span></div>
+        <div class="quest-title" id="quest-title">Le Réveil</div>
+        <div class="quest-obj" id="quest-objective">Parlez à Steve aux Yeux Blancs.</div>
+        <div class="quest-progress"><div id="quest-bar"></div></div>
+        <div class="quest-hint" id="quest-hint">Il vous attend près du feu de camp.</div>
+      </div>
+    </div>
+
+    <div id="compass" aria-hidden="true">
+      <div class="compass-caret"></div>
+      <div id="compass-strip"></div>
+    </div>
+
+    <div id="hud-top-right">
+      <div class="hud-buttons">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Couper le son" title="Son (M)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5c1.6 1.9 1.6 5.1 0 7M18.7 6c3 3.3 3 8.7 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="mute-line" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause" title="Pause (Échap)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+      </div>
+      <div class="res-chips">
+        <div class="res-chip"><img id="res-wood-icon" alt=""><span>Bois</span><b id="res-wood">0</b></div>
+        <div class="res-chip res-shard"><img id="res-shard-icon" alt=""><span>Éclats</span><b id="res-shards">0</b><i>/ 8</i></div>
+        <div class="res-chip res-gib"><span class="gib-dot"></span><span>Fragments</span><b id="res-gibs">0</b></div>
+      </div>
+    </div>
+
+    <div id="ally-chip">
+      <span class="ally-avatar"><img id="ally-face" alt=""></span>
+      <div><b>Steve aux Yeux Blancs</b><small id="ally-status">veille sur le camp</small></div>
+      <span class="ally-pulse"></span>
+    </div>
+
+    <div id="banner" aria-live="polite">
+      <div class="banner-kicker" id="banner-kicker"></div>
+      <div class="banner-title" id="banner-title"></div>
+      <div class="banner-sub" id="banner-sub"></div>
+    </div>
+
+    <div id="crosshair" aria-hidden="true"><i></i><i></i></div>
+    <div id="mining-bar" aria-hidden="true"><div id="mining-fill"></div></div>
+    <div id="target-mob" class="target-mob hidden"><span id="target-mob-name">Mouton</span><div class="mob-bar"><div id="target-mob-fill"></div></div></div>
+    <div id="target-block" class="target-tip hidden"><span id="target-block-name"></span></div>
+    <div id="interact-prompt" class="interact-prompt hidden"><kbd>E</kbd><span id="interact-text">Parler à Steve aux Yeux Blancs</span></div>
+    <div id="toast-stack" aria-live="polite"></div>
+
+    <div id="hud-bottom">
+      <div id="health-wrap">
+        <div id="hearts" aria-label="Santé"></div>
+        <span id="health-num">20 / 20</span>
+      </div>
+      <div id="hotbar-wrap">
+        <div id="selected-name">Épée en bois</div>
+        <div id="hotbar" role="toolbar" aria-label="Inventaire rapide"></div>
+        <div id="control-hint">
+          <span><kbd>ZQSD</kbd> bouger</span><span><kbd>Espace</kbd> sauter</span><span><kbd>Clic G</kbd> miner / attaquer</span><span><kbd>Clic D</kbd> poser / manger</span><span><kbd>E</kbd> parler</span><span><kbd>C</kbd> planches</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="npc-tag" class="npc-tag hidden"><span class="npc-eye"></span><div><b>Steve aux Yeux Blancs</b><small>Gardien de l’Aube</small></div></div>
+    <div id="click-hint" class="hidden">Cliquez sur la vue pour capturer la souris</div>
+
+    <!-- Touch controls (shown on touch screens / narrow screens) -->
+    <div id="mobile-controls" aria-hidden="true">
+      <div id="joy-zone"><div id="joy-base"><div id="joy-knob"></div></div><span class="joy-label">DÉPLACEMENT</span></div>
+      <div id="touch-look-hint">Glissez pour regarder</div>
+      <div id="touch-actions">
+        <button id="t-interact" class="touch-btn touch-small" type="button" aria-label="Parler"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Parler</small></button>
+        <button id="t-jump" class="touch-btn touch-small" type="button" aria-label="Sauter"><svg viewBox="0 0 24 24"><path d="M12 4l7 9h-4v7H9v-7H5z"/></svg><small>Saut</small></button>
+        <button id="t-place" class="touch-btn touch-medium" type="button" aria-label="Poser"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M9 4v16"/></svg><small>Poser</small></button>
+        <button id="t-attack" class="touch-btn touch-big" type="button" aria-label="Attaquer ou miner"><svg viewBox="0 0 24 24"><path d="M19 3l2 2-9.5 9.5 2 2-2 2-2-2L5 21l-2-2 4.5-4.5-2-2 2-2 2 2z"/></svg><small>Minier / Attaquer</small></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== DIALOGUE ============================== -->
+  <div id="dialogue" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Dialogue avec Steve aux Yeux Blancs">
+    <div class="dialogue-box panel">
+      <div class="dialogue-avatar"><img id="dialogue-face" alt="Steve aux yeux blancs"></div>
+      <div class="dialogue-main">
+        <div class="dialogue-speaker">STEVE AUX YEUX BLANCS <span>✦ Gardien de l’Aube</span></div>
+        <p id="dialogue-text"></p>
+        <div class="dialogue-foot">
+          <div id="dialogue-dots" class="dialogue-dots"></div>
+          <span class="dialogue-key"><kbd>E</kbd> ou <kbd>Entrée</kbd></span>
+          <button id="dialogue-next" class="btn btn-primary btn-sm" type="button">Suivant →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================== STORY MODAL ============================== -->
+  <div id="story-modal" class="overlay modal-layer hidden" role="dialog" aria-modal="true" aria-label="L'histoire du monde">
+    <div class="modal-card story-card">
+      <button class="modal-close" data-close="story-modal" aria-label="Fermer">×</button>
+      <div class="modal-kicker">LE LIVRE DES MILLE MILLIARDS</div>
+      <h2>L’histoire du <em>Monde Infini</em></h2>
+      <p class="modal-lead">Au commencement, il n’y avait qu’un bloc. Puis mille milliards. Et dans chacun d’eux, une promesse : celle de l’aube suivante.</p>
+      <div class="story-grid">
+        <article><span>01</span><h3>Le Monde des Mille Milliards</h3><p>Un univers de <b>1 000 000 000 000 de blocs</b>, de prairies, de forêts et d’une eau si claire qu’elle se souvient du ciel. Chaque bloc peut être miné, façonné, posé.</p></article>
+        <article><span>02</span><h3>Steve aux Yeux Blancs</h3><p>Quand la première nuit tomba, un Steve revint des ténèbres avec des yeux de lumière blanche. Il n’a pas vieilli. Il n’a pas oublié. Il est là pour vous aider à gagner.</p></article>
+        <article><span>03</span><h3>Le Peuple de la Prairie</h3><p>Moutons, vaches et poules paissent autour du camp. Chaque vie compte : abattez un animal et ses morceaux <b>tomberont au sol</b>, y restant des jours et des jours.</p></article>
+        <article><span>04</span><h3>Les Ombres de la Nuit</h3><p>Dès que le soleil se couche, les zombies marchent, les squelettes bandent leurs arcs et les creepers approchent en silence. Tenez jusqu’à l’aube, ou périssez.</p></article>
+        <article><span>05</span><h3>Les Éclats d’Aube</h3><p>Les créatures nocturnes laissent tomber des éclats cyan. Huit éclats suffisent à rallumer le Portail de l’Aube, dressé derrière le camp. Steve connaît le chemin.</p></article>
+        <article class="story-goal"><span>✦</span><h3>Votre mission</h3><p>Écoutez Steve, préparez vos outils, survivez aux nuits et rapportez les éclats. Franchissez le portail : l’Aube éternelle vous attend.</p></article>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="story-play" type="button">COMMENCER L’AVENTURE</button>
+        <button class="btn btn-ghost" data-close="story-modal" type="button">FERMER</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================== HELP MODAL ============================== -->
+  <div id="help-modal" class="overlay modal-layer hidden" role="dialog" aria-modal="true" aria-label="Commandes du jeu">
+    <div class="modal-card help-card">
+      <button class="modal-close" data-close="help-modal" aria-label="Fermer">×</button>
+      <div class="modal-kicker">CARNET DU SURVIVANT</div>
+      <h2>Commandes & <em>astuces</em></h2>
+      <div class="help-columns">
+        <div>
+          <h3>Se déplacer</h3>
+          <ul class="keylist">
+            <li><span><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></span><small>Marcher (ou WASD)</small></li>
+            <li><span><kbd>Espace</kbd></span><small>Sauter · nager en surface</small></li>
+            <li><span><kbd>Maj</kbd></span><small>Courir</small></li>
+            <li><span><kbd>Souris</kbd></span><small>Regarder autour de vous</small></li>
+            <li><span><kbd>Échap</kbd></span><small>Pause & journal de bord</small></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Agir</h3>
+          <ul class="keylist">
+            <li><span><kbd>Clic G</kbd></span><small>Maintenir pour miner · attaquer</small></li>
+            <li><span><kbd>Clic D</kbd></span><small>Poser un bloc · manger · boire</small></li>
+            <li><span><kbd>1</kbd> – <kbd>9</kbd> / <kbd>Molette</kbd></span><small>Choisir dans la barre rapide</small></li>
+            <li><span><kbd>E</kbd></span><small>Parler à Steve · avancer dans le dialogue</small></li>
+            <li><span><kbd>C</kbd></span><small>Tailler 1 bois en 4 planches</small></li>
+            <li><span><kbd>M</kbd></span><small>Couper / remettre le son</small></li>
+          </ul>
+        </div>
+      </div>
+      <div class="help-tips">
+        <div><b>Pour survivre</b><p>Frappez les arbres et les rochers pour récolter bois et pierre. Steve vous forgera de meilleurs outils. La viande se mange avec le clic droit (case 7) pour rendre des cœurs.</p></div>
+        <div><b>La nuit</b><p>Les zombies frappent fort, les squelettes tirent de loin, les creepers explosent. Restez près de Steve : il se bat à vos côtés. Les morts-vivants brûlent au lever du soleil.</p></div>
+        <div><b>Les fragments</b><p>Les animaux tués laissent leurs têtes, pattes et morceaux au sol. Ils ne disparaissent jamais : ils vieillissent avec les jours et sont sauvegardés.</p></div>
+      </div>
+      <div class="help-mobile-note"><b>Sur téléphone / tablette :</b> joystick à gauche, glissez l’écran pour regarder, boutons d’action à droite. Tout est pensé pour être joué au doigt.</div>
+      <div class="modal-actions"><button class="btn btn-primary" data-close="help-modal" type="button">J’AI COMPRIS</button></div>
+    </div>
+  </div>
+
+  <!-- ============================== PAUSE MODAL ============================== -->
+  <div id="pause-modal" class="overlay modal-layer hidden" role="dialog" aria-modal="true" aria-label="Pause">
+    <div class="modal-card pause-card">
+      <div class="modal-kicker">SURVIE EN PAUSE</div>
+      <h2>Le monde retient <em>son souffle</em></h2>
+      <div class="pause-stats">
+        <div><span>Jours survécus</span><b id="pause-days">1</b></div>
+        <div><span>Fragments au sol</span><b id="pause-gibs">0</b></div>
+        <div><span>Carcasses les plus anciennes</span><b id="pause-gib-age">—</b></div>
+        <div><span>Créatures vaincues</span><b id="pause-kills">0</b></div>
+      </div>
+      <div class="pause-quest"><b id="pause-quest-title">Chapitre I — Le Réveil</b><p id="pause-quest-obj">Parlez à Steve aux Yeux Blancs.</p></div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="pause-resume" type="button">REPRENDRE</button>
+        <button class="btn btn-ghost" id="pause-help" type="button">COMMANDES</button>
+        <button class="btn btn-ghost btn-danger" id="pause-reset" type="button">RECOMMENCER LE MONDE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================== DEATH MODAL ============================== -->
+  <div id="death-modal" class="overlay modal-layer death-layer hidden" role="dialog" aria-modal="true" aria-label="Vous êtes tombé">
+    <div class="modal-card death-card">
+      <div class="death-glyph">☠</div>
+      <div class="modal-kicker">LES OMBRES ONT EU RAISON DE VOUS</div>
+      <h2>Vous êtes <em>tombé</em>…</h2>
+      <p class="modal-lead" id="death-cause">La nuit était plus forte. Mais Steve aux Yeux Blancs veille : il vous ramènera près du feu.</p>
+      <div class="death-stats"><span>Jour <b id="death-day">1</b></span><span>Cœurs perdus : tous</span><span>Inventaire conservé</span></div>
+      <div class="modal-actions"><button class="btn btn-primary" id="death-respawn" type="button">RÉAPPARAÎTRE AU CAMP</button></div>
+    </div>
+  </div>
+
+  <!-- ============================== WIN MODAL ============================== -->
+  <div id="win-modal" class="overlay modal-layer win-layer hidden" role="dialog" aria-modal="true" aria-label="L'Aube éternelle">
+    <div class="win-rays" aria-hidden="true"></div>
+    <div class="modal-card win-card">
+      <div class="win-sigil" aria-hidden="true">✦</div>
+      <div class="modal-kicker">LE PORTAL DE L’AUBE EST OUVERT</div>
+      <h2>L’Aube <em>éternelle</em></h2>
+      <p class="modal-lead">La lumière traverse le portail et se répand sur la prairie. Les Ombres reculent, la clairière respire. Steve aux Yeux Blancs vous regarde — et pour la première fois, ses yeux blancs semblent sourire.</p>
+      <blockquote class="win-quote">« Tu as sauvé le monde des mille milliards de blocs. Je savais que tu y arriverais… après tout, je suis toi. »<cite>— Steve aux Yeux Blancs</cite></blockquote>
+      <div class="win-stats">
+        <div><span>Jours traversés</span><b id="win-days">1</b></div>
+        <div><span>Créatures vaincues</span><b id="win-kills">0</b></div>
+        <div><span>Fragments persistants</span><b id="win-gibs">0</b></div>
+        <div><span>Temps d’aventure</span><b id="win-time">0:00</b></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="win-continue" type="button">CONTINUER À EXPLORER</button>
+        <button class="btn btn-ghost" id="win-new" type="button">NOUVELLE AVENTURE</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="fatal" class="hidden" role="alert"></div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
