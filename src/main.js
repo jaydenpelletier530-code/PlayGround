@@ -142,6 +142,8 @@ function boot() {
   // même si le navigateur annonce un pointeur "fin" (mode bureau mobile, etc.).
   if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
     document.documentElement.classList.add('has-touch');
+    const startNote = document.querySelector('.start-note');
+    if (startNote) startNote.textContent = 'Contrôles tactiles à l’écran';
   }
   const el = {
     canvas: $('game-canvas'), hud: $('hud'),
@@ -161,6 +163,7 @@ function boot() {
     touchControls: $('touch-controls'), joystick: $('joystick'),
     moveUp: $('move-up'), moveDown: $('move-down'), moveLeft: $('move-left'), moveRight: $('move-right'),
     btnFire: $('btn-fire'), btnJump: $('btn-jump'), btnEnter: $('btn-enter'),
+    btnPunch: $('btn-punch'), btnReload: $('btn-reload'),
     startScreen: $('start-screen'), startBtn: $('start-btn'),
     pauseScreen: $('pause-screen'), resumeBtn: $('resume-btn'), restartBtn: $('restart-btn'),
     wastedOverlay: $('wasted-overlay'),
@@ -251,7 +254,8 @@ function boot() {
     joy.x = (pad.right ? 1 : 0) - (pad.left ? 1 : 0);
     joy.y = (pad.up ? 1 : 0) - (pad.down ? 1 : 0);
   }
-  let touchFire = false, touchJump = false, touchDive = false, jumpQueued = false, aimHeld = false;
+  let touchFire = false, touchJump = false, touchDive = false, touchReel = false, jumpQueued = false, aimHeld = false;
+  let padMoveTime = 0;
   let lookPointer = null, lookLastX = 0, lookLastY = 0, lookMoved = 0, lookIsMouse = false, lookButton = 0;
 
   // -------------------------------------------------------------------------
@@ -624,7 +628,7 @@ function boot() {
     scene.add(ring);
     rodPickups.push({ x: gx, z: gz, rod, ring, ringMat, owner: p, taken: false, phase: Math.random() * 6.28 });
     if (!S.hasRod) {
-      toast('Canne à pêche', 'Le pêcheur a lâché sa canne ! Ramassez-la avec E.', 3000);
+      toast('Canne à pêche', `Le pêcheur a lâché sa canne ! Ramassez-la avec ${IS_TOUCH_DEVICE ? 'le bouton ENTER' : 'E'}.`, 3000);
     }
   }
 
@@ -662,7 +666,7 @@ function boot() {
     setPlayerRodMount(false);
     audio.blip();
     audio.tone(880, 0.12, 'triangle', 0.06, 0.08);
-    toast('Canne à pêche', 'Canne obtenue ! Au bord de l’eau, appuyez sur E pour pêcher.', 4200);
+    toast('Canne à pêche', `Canne obtenue ! Au bord de l’eau, appuyez sur ${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour pêcher.`, 4200);
   }
 
   function setPlayerRodMount(inHand) {
@@ -787,7 +791,9 @@ function boot() {
       f.phase = 'reel';
       f.progress = 0; f.tension = 0; f.fightT = 0; f.reelHold = 0; f.nibbleT = 0;
       audio.tone(520, 0.06, 'square', 0.05);
-      toast('Pêche', f.castResult && f.castResult.giant ? 'C’est lourd ! Maintenez E pour rembobiner !' : 'Ferré ! Maintenez E pour rembobiner.', 2400);
+      toast('Pêche', f.castResult && f.castResult.giant
+        ? `C’est lourd ! Maintenez ${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour rembobiner !`
+        : `Ferré ! Maintenez ${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour rembobiner.`, 2400);
     } else if (f.phase === 'wait' || f.phase === 'cast') {
       stopFishing(false);
     }
@@ -872,7 +878,7 @@ function boot() {
         audio.tone(760, 0.09, 'triangle', 0.08);
         audio.tone(1020, 0.09, 'triangle', 0.07, 0.1);
         audio.tone(1280, 0.12, 'triangle', 0.07, 0.2);
-        toast('Pêche', 'Ça mord ! Appuyez sur E pour ferrer !', 2200);
+        toast('Pêche', `Ça mord ! Appuyez sur ${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour ferrer !`, 2200);
       }
     } else if (f.phase === 'bite') {
       f.timer -= dt;
@@ -887,7 +893,7 @@ function boot() {
       }
     } else if (f.phase === 'reel') {
       f.fightT += dt;
-      f.reelHeld = keys.has('KeyE') || keys.has('KeyF') || touchFire ||
+      f.reelHeld = keys.has('KeyE') || keys.has('KeyF') || touchFire || touchReel ||
         (lookPointer !== null && lookIsMouse && lookButton === 0);
       const spec = f.castResult;
       const giant = !!(spec && spec.giant);
@@ -1311,7 +1317,7 @@ function boot() {
     playerHotDogMesh.visible = true;
     playerHotDogMesh.scale.setScalar(0.8);
     audio.tone(660, 0.07, 'triangle', 0.05);
-    toast('Hot dog', 'Hot-dog acheté (25 $) — E pour le manger en 4 bouchées.', 2800);
+    toast('Hot dog', `Hot-dog acheté (25 $) — ${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour le manger en 4 bouchées.`, 2800);
   }
 
   function beginEatHotDog() {
@@ -2954,7 +2960,10 @@ function boot() {
     const mlen = Math.hypot(mx, mz);
     if (mlen > 1) { mx /= mlen; mz /= mlen; }
     if (S.snatchSprint > 0) S.snatchSprint = Math.max(0, S.snatchSprint - dt);
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || S.snatchSprint > 0;
+    const touchMoving = pad.up || pad.down || pad.left || pad.right;
+    padMoveTime = touchMoving ? Math.min(2, padMoveTime + dt) : 0;
+    const autoSprint = touchMoving && padMoveTime > 0.55;
+    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || S.snatchSprint > 0 || autoSprint;
     player.sprinting = sprint && (Math.abs(mx) + Math.abs(mz) > 0.1);
 
     const fwdX = Math.sin(cameraYaw), fwdZ = -Math.cos(cameraYaw);
@@ -2991,7 +3000,9 @@ function boot() {
       player.vy = 0;
       if (!S.swimHintShown) {
         S.swimHintShown = true;
-        toast('Swim', 'WASD swim · Space rise · C dive · Mouse look', 5200);
+        toast('Swim', IS_TOUCH_DEVICE
+          ? 'Boutons directionnels : nager · JUMP : remonter · FIRE : plonger · Glissez pour regarder'
+          : 'WASD swim · Space rise · C dive · Mouse look', 5200);
       }
     }
     if (S.swimming) {
@@ -3818,11 +3829,17 @@ function boot() {
       hudCache.inV = inV;
     }
     const touchMode = inV ? 'vehicle' : (S.swimming ? 'swim' : 'foot');
-    if (touchMode !== hudCache.touchMode) {
+    const fishPhase = S.fishing.active ? S.fishing.phase : '';
+    const touchCtx = `${touchMode}|${fishPhase}`;
+    if (touchCtx !== hudCache.touchMode) {
       el.btnJump.textContent = touchMode === 'vehicle' ? 'BRAKE' : touchMode === 'swim' ? 'UP' : 'JUMP';
-      el.btnFire.textContent = touchMode === 'vehicle' ? 'HORN' : touchMode === 'swim' ? 'DIVE' : 'FIRE';
-      el.btnEnter.textContent = touchMode === 'vehicle' ? 'EXIT' : 'ENTER';
-      hudCache.touchMode = touchMode;
+      el.btnFire.textContent = touchMode === 'vehicle' ? 'HORN' : touchMode === 'swim' ? 'DIVE' : fishPhase === 'reel' ? 'REEL' : 'FIRE';
+      if (fishPhase === 'cast' || fishPhase === 'wait') el.btnEnter.textContent = 'STOP';
+      else if (fishPhase === 'bite') el.btnEnter.textContent = 'HOOK';
+      else if (fishPhase === 'reel') el.btnEnter.textContent = 'REEL';
+      else if (fishPhase === 'catch') el.btnEnter.textContent = 'WAIT';
+      else el.btnEnter.textContent = touchMode === 'vehicle' ? 'EXIT' : 'ENTER';
+      hudCache.touchMode = touchCtx;
     }
     if (inV) {
       const v = currentVehicle;
@@ -3875,7 +3892,7 @@ function boot() {
       if (S.fishing.active) {
         const f = S.fishing;
         if (f.phase === 'cast') { prompt = 'Lancer la ligne…'; promptExtra = false; }
-        else if (f.phase === 'wait') { prompt = 'Attendre une touche (E pour retirer)'; promptExtra = false; }
+        else if (f.phase === 'wait') { prompt = `Attendre une touche (${IS_TOUCH_DEVICE ? 'ENTER' : 'E'} pour retirer)`; promptExtra = false; }
         else if (f.phase === 'bite') { prompt = 'Ça mord ! Ferrer le poisson'; promptExtra = true; }
         else if (f.phase === 'reel') { prompt = `Rembobiner — ${Math.round(f.progress * 100)} %`; promptExtra = true; }
         else if (f.phase === 'catch') { prompt = f.giant ? 'Silure géant !' : 'Prise !'; promptExtra = false; }
@@ -3911,7 +3928,7 @@ function boot() {
         if (nv) { prompt = `Steal the ${nv.name || nv.spec.name}`; promptExtra = true; }
         else if (S.hasRod && !S.swimming && findWaterCastPoint(11.2)) { prompt = 'Pêcher'; promptExtra = true; }
         else if (S.hotdog && !S.hotdogPending) { prompt = 'Manger le hot-dog'; promptExtra = true; }
-        else if (nearAngler) { prompt = 'Frapper le pêcheur avec V pour voler sa canne'; promptExtra = false; }
+        else if (nearAngler) { prompt = `Frapper le pêcheur avec ${IS_TOUCH_DEVICE ? 'PUNCH' : 'V'} pour voler sa canne`; promptExtra = false; }
       } else if (currentVehicle && !vehicleTransition && Math.abs(currentVehicle.speed) < 2.5) {
         prompt = 'Exit vehicle';
         promptExtra = true;
@@ -3921,7 +3938,13 @@ function boot() {
     if (promptId !== hudCache.prompt) {
       if (prompt) {
         el.interactText.textContent = prompt;
-        el.interactExtra.classList.toggle('hidden', !promptExtra);
+        el.interactExtra.classList.toggle('hidden', !promptExtra || IS_TOUCH_DEVICE);
+        if (IS_TOUCH_DEVICE) {
+          let keyTxt = 'ENTER';
+          if (S.fishing.active) keyTxt = S.fishing.phase === 'reel' ? 'HOLD' : 'ENTER';
+          else if (inV) keyTxt = 'EXIT';
+          el.interactKey.textContent = keyTxt;
+        }
       }
       el.interactPrompt.classList.toggle('hidden', !prompt);
       hudCache.prompt = promptId;
@@ -3979,7 +4002,8 @@ function boot() {
     pad.up = pad.down = pad.left = pad.right = false;
     syncPadJoy();
     document.querySelectorAll('.dpad-btn.active').forEach((b) => b.classList.remove('active'));
-    touchFire = false; touchJump = false; touchDive = false; jumpQueued = false; aimHeld = false;
+    touchFire = false; touchJump = false; touchDive = false; touchReel = false; jumpQueued = false; aimHeld = false;
+    padMoveTime = 0;
     lookPointer = null; lookMoved = 0;
     document.body.classList.remove('dragging');
   }
@@ -4451,8 +4475,25 @@ function boot() {
     touchJump = true;
     if (!currentVehicle && !S.swimming) jumpQueued = true;
   }, () => { touchJump = false; }, 200);
-  bindHoldButton(el.btnEnter, () => interact(), null);
-  bindHoldButton(el.btnPhone, () => openPhone(), null);
+  bindHoldButton(el.btnEnter, () => {
+    if (S.fishing.active) {
+      const phase = S.fishing.phase;
+      if (phase === 'bite') { interactFishing(); touchReel = true; }
+      else if (phase === 'reel') { touchReel = true; }
+      else if (phase === 'wait' || phase === 'cast') { interactFishing(); }
+      else { interact(); }
+    } else {
+      interact();
+    }
+  }, () => { touchReel = false; }, 0);
+  // Phone toggle uses a normal click so opening the overlay cannot receive a
+  // ghost click from the finger lifting off this button.
+  el.btnPhone.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (S.phoneOpen) closePhone(); else openPhone();
+  });
+  bindHoldButton(el.btnPunch, () => { startPunch(); }, null, 120);
+  bindHoldButton(el.btnReload, () => { startReload(); }, null, 120);
 
   // Phone UI pointer controls
   el.phoneLeft.addEventListener('click', () => {
